@@ -4,6 +4,7 @@ import { Menu, Points, Profile } from './Menu.jsx'
 import Mock from './Mock.jsx'
 import Sage from './Sage.jsx'
 import Admin from './Admin.jsx'
+import School from './School.jsx'
 
 const REASONS = {
   awarded: 'Points added.',
@@ -131,6 +132,7 @@ export default function Study() {
   const menu = <Menu points={points} go={setView} isAdmin={isAdmin} />
   if (view === 'points') return <><Points balance={points} />{menu}</>
   if (view === 'mock') return <Mock menu={menu} />
+  if (view === 'school') return <><School />{menu}</>
   if (view === 'admin' && isAdmin) return <><Admin />{menu}</>
   if (view === 'sage') return <><Sage practise={start} startError={error} />{menu}</>
   if (view === 'me') return <><Profile />{menu}</>

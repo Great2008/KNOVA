@@ -1,0 +1,128 @@
+import hashlib
+import hmac
+import json
+import logging
+import time
+from uuid import uuid4
+
+import asyncpg
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+import db
+from accounts import account_view
+from auth import current_user
+from config import INTEGRATION_SECRET, POLICY_VERSION, SAGE_INTEGRATION_URL
+
+router = APIRouter(prefix="/api/school", tags=["school"])
+log = logging.getLogger("uvicorn.error")
+UNREACHABLE = "Your school's system is not reachable right now. Try again shortly"
+
+CURRENT = """
+select id, status, created_at as linked_at, institution_name as institution, class_name
+from school_links where user_id = $1 and status <> 'revoked'
+"""
+
+
+class Join(BaseModel):
+    code: str = Field(min_length=8, max_length=14)
+    agree: bool
+
+
+async def sage_post(action: str, path: str, payload: dict) -> httpx.Response:
+    """Sends a signed request to SAGE. The signature covers the time, the action and the body."""
+    if not (SAGE_INTEGRATION_URL and INTEGRATION_SECRET):
+        raise HTTPException(503, "School linking is not available yet")
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    stamp = str(int(time.time()))
+    signature = hmac.new(INTEGRATION_SECRET.encode(), f"{stamp}.{action}.".encode() + body, hashlib.sha256).hexdigest()
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            return await client.post(
+                f"{SAGE_INTEGRATION_URL}{path}",
+                content=body,
+                headers={"Content-Type": "application/json", "X-Timestamp": stamp, "X-Signature": signature},
+            )
+    except httpx.HTTPError as error:
+        log.error("SAGE request failed: %s", type(error).__name__)
+        raise HTTPException(503, UNREACHABLE)
+
+
+async def tell_sage_revoked(link_ref) -> bool:
+    try:
+        res = await sage_post("links.revoke", "/links/revoke", {"link_ref": str(link_ref)})
+    except HTTPException:
+        return False
+    return res.status_code in (200, 404)  # 404 means SAGE has no record, so nothing is left to remove
+
+
+async def retry_pending_revokes(user_id) -> None:
+    rows = await db.pool().fetch(
+        "select id, link_ref from school_links where user_id = $1 and status = 'revoked' and sage_revoked_at is null limit 3", user_id
+    )
+    for row in rows:
+        if await tell_sage_revoked(row["link_ref"]):
+            await db.pool().execute("update school_links set sage_revoked_at = now() where id = $1", row["id"])
+
+
+@router.get("")
+async def my_link(user: dict = Depends(current_user)):
+    await retry_pending_revokes(user["id"])
+    row = await db.pool().fetchrow(CURRENT, user["id"])
+    return dict(row) if row else None
+
+
+@router.post("/join")
+async def join(body: Join, user: dict = Depends(current_user)):
+    if not body.agree:
+        raise HTTPException(422, "Tick the box to agree before you join")
+    me = await account_view(user["id"])
+    if me["is_minor"] is None:
+        raise HTTPException(409, "Add your date of birth in your profile first")
+    if not me["terms_accepted"]:
+        raise HTTPException(409, "Accept the terms before you join a school")
+    if me["is_minor"] and me["guardian_consent"] != "verified":
+        raise HTTPException(409, "Your guardian must approve your KNOVA account first")
+    if await db.pool().fetchval("select 1 from school_links where user_id = $1 and status <> 'revoked'", user["id"]):
+        raise HTTPException(409, "You are already linked to a school. Leave it before you join another")
+
+    code = "".join(ch for ch in body.code.upper() if ch.isalnum())
+    link_ref = uuid4()
+    # Under 18s wait for a guardian to approve sharing with the school. Adults are linked at once.
+    res = await sage_post(
+        "links.redeem",
+        "/links/redeem",
+        {"code": code, "link_ref": str(link_ref), "display_name": me["full_name"] or "Student",
+         "guardian_pending": bool(me["is_minor"]), "terms_version": POLICY_VERSION},
+    )
+    if res.status_code == 404:
+        raise HTTPException(404, "That code is not valid or has expired")
+    if res.status_code != 200:
+        log.error("SAGE refused the link request with status %s", res.status_code)
+        raise HTTPException(503, UNREACHABLE)
+    school = res.json()
+    try:
+        await db.pool().execute(
+            "insert into school_links (link_ref, user_id, institution_name, class_name, status, terms_version) values ($1, $2, $3, $4, $5, $6)",
+            link_ref, user["id"], school["institution"], school["class_name"], school["status"], POLICY_VERSION,
+        )
+    except asyncpg.UniqueViolationError:
+        await tell_sage_revoked(link_ref)  # two requests raced. Undo the second one in SAGE
+        raise HTTPException(409, "You are already linked to a school. Leave it before you join another")
+    return dict(await db.pool().fetchrow(CURRENT, user["id"]))
+
+
+@router.post("/leave")
+async def leave(user: dict = Depends(current_user)):
+    # Leaving takes effect here first, so nothing more is shared even if SAGE cannot be reached.
+    row = await db.pool().fetchrow(
+        "update school_links set status = 'revoked', revoked_at = now() where user_id = $1 and status <> 'revoked' returning id, link_ref",
+        user["id"],
+    )
+    if row is None:
+        raise HTTPException(404, "You are not linked to a school")
+    notified = await tell_sage_revoked(row["link_ref"])
+    if notified:
+        await db.pool().execute("update school_links set sage_revoked_at = now() where id = $1", row["id"])
+    return {"ok": True, "school_notified": notified}

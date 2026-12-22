@@ -24,6 +24,7 @@ export function Menu({ points, go, isAdmin }) {
             <button className="tile green" onClick={() => pick('me')}>Profile<small>Your subjects</small></button>
             <button className="tile purple" onClick={() => pick('mock')}>Mock exam<small>Timed practice</small></button>
             <button className="tile gold" onClick={() => pick('sage')}>SAGE<small>Revise mistakes</small></button>
+            <button className="tile" onClick={() => pick('school')}>My school<small>Join your class</small></button>
             {isAdmin && <button className="tile admin" onClick={() => pick('admin')}>Admin<small>Questions and challenges</small></button>}
             <button className="tile wide" onClick={() => supabase.auth.signOut()}>Sign out</button>
           </nav>

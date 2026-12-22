@@ -6,3 +6,7 @@ ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://local
 
 # Bump this when the terms or privacy policy change.
 POLICY_VERSION = "2026-12"
+
+# School linking talks to SAGE. Both values must be set for it to work.
+SAGE_INTEGRATION_URL = os.getenv("SAGE_INTEGRATION_URL", "").rstrip("/")
+INTEGRATION_SECRET = os.getenv("INTEGRATION_SECRET", "")
