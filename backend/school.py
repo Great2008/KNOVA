@@ -49,12 +49,20 @@ async def sage_post(action: str, path: str, payload: dict) -> httpx.Response:
         raise HTTPException(503, UNREACHABLE)
 
 
+def detail_of(res: httpx.Response) -> str:
+    try:
+        return str(res.json().get("detail", ""))
+    except (ValueError, AttributeError):
+        return ""
+
+
 async def tell_sage_revoked(link_ref) -> bool:
     try:
         res = await sage_post("links.revoke", "/links/revoke", {"link_ref": str(link_ref)})
     except HTTPException:
         return False
-    return res.status_code in (200, 404)  # 404 means SAGE has no record, so nothing is left to remove
+    # "Link not found" means SAGE has no record, so nothing is left to remove. Any other 404 is a wrong URL.
+    return res.status_code == 200 or (res.status_code == 404 and detail_of(res) == "Link not found")
 
 
 async def retry_pending_revokes(user_id) -> None:
@@ -96,10 +104,11 @@ async def join(body: Join, user: dict = Depends(current_user)):
         {"code": code, "link_ref": str(link_ref), "display_name": me["full_name"] or "Student",
          "guardian_pending": bool(me["is_minor"]), "terms_version": POLICY_VERSION},
     )
-    if res.status_code == 404:
+    if res.status_code == 404 and detail_of(res) == "Invalid code":
         raise HTTPException(404, "That code is not valid or has expired")
     if res.status_code != 200:
-        log.error("SAGE refused the link request with status %s", res.status_code)
+        # A 404 here with any other message means the route was not found: check SAGE_INTEGRATION_URL and SAGE's deployment.
+        log.error("SAGE refused the link request: status %s, detail %r", res.status_code, detail_of(res))
         raise HTTPException(503, UNREACHABLE)
     school = res.json()
     try:
