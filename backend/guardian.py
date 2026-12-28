@@ -48,7 +48,7 @@ async def pending_requests(user: dict = Depends(require_guardian)):
     account = await verified_account(user["id"])
     rows = await db.pool().fetch(
         """select c.id as consent_id, c.created_at as requested_at, c.guardian_name,
-                  p.id as student_id, p.full_name as student_name, p.date_of_birth
+                  p.id as student_id, p.full_name as student_name
            from public.consents c
            join public.profiles p on p.id = c.user_id
            where c.consent_type = 'guardian' and c.revoked_at is null
@@ -115,7 +115,7 @@ async def children(user: dict = Depends(require_guardian)):
              from public.school_links where status in ('active', 'pending_school')
              order by user_id, id desc
            )
-           select p.id as student_id, p.full_name as student_name, p.date_of_birth,
+           select p.id as student_id, p.full_name as student_name,
                   coalesce(cs.completed_assessments, 0) as completed_assessments,
                   coalesce(cs.average_score, 0) as average_score,
                   cs.last_assessment_at,
@@ -127,6 +127,8 @@ async def children(user: dict = Depends(require_guardian)):
            left join balances b on b.user_id = p.id
            left join school s on s.user_id = p.id
            where gl.guardian_user_id = $1 and gl.status = 'active'
+             and p.date_of_birth is not null
+             and p.date_of_birth > current_date - interval '18 years'
            order by p.full_name""",
         user["id"],
     )
