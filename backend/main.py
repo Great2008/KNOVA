@@ -8,6 +8,7 @@ import challenges
 import db
 import integration
 import guardian
+import shared_identity
 import mocks
 import questions
 import quizzes
@@ -29,6 +30,7 @@ app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=
 app.include_router(accounts.router)
 app.include_router(integration.router)
 app.include_router(guardian.router)
+app.include_router(shared_identity.router)
 app.include_router(questions.router)
 app.include_router(challenges.router)
 app.include_router(quizzes.router)
