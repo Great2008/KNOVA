@@ -12,7 +12,7 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 import db
-from config import IDENTITY_SUPABASE_URL, INTEGRATION_SECRET, SAGE_INTEGRATION_URL, SUPABASE_URL
+from config import IDENTITY_SUPABASE_PUBLISHABLE_KEY, IDENTITY_SUPABASE_URL, INTEGRATION_SECRET, SAGE_INTEGRATION_URL, SUPABASE_URL
 
 LOCAL_ISSUER = f"{SUPABASE_URL.rstrip('/')}/auth/v1"
 CENTRAL_ISSUER = f"{IDENTITY_SUPABASE_URL.rstrip('/')}/auth/v1" if IDENTITY_SUPABASE_URL else ""
@@ -77,7 +77,7 @@ def token_user_id(credentials: HTTPAuthorizationCredentials = Depends(bearer)) -
     return UUID(verify_access_token(credentials.credentials)["sub"])
 
 
-async def _resolve_central_profile(central_user_id: UUID, claims: dict) -> UUID:
+async def _resolve_central_profile(central_user_id: UUID, claims: dict, access_token: str) -> UUID:
     email = (claims.get("email") or "").strip().casefold()
     if not email or claims.get("email_verified") is False:
         raise HTTPException(403, "Verify your email address with SAGE before using KNOVA")
@@ -90,6 +90,30 @@ async def _resolve_central_profile(central_user_id: UUID, claims: dict) -> UUID:
         )
         if linked:
             return linked["knova_user_id"]
+
+        if not IDENTITY_SUPABASE_PUBLISHABLE_KEY:
+            raise HTTPException(503, "Central identity verification is not configured")
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                identity_response = await client.get(
+                    f"{IDENTITY_SUPABASE_URL}/auth/v1/user",
+                    headers={
+                        "apikey": IDENTITY_SUPABASE_PUBLISHABLE_KEY,
+                        "Authorization": f"Bearer {access_token}",
+                    },
+                )
+            if identity_response.status_code != 200:
+                raise HTTPException(401, "Verify your SAGE email address before using KNOVA")
+            identity = identity_response.json()
+            confirmed_email = (identity.get("email") or "").strip().casefold()
+            if (
+                identity.get("email_confirmed_at") is None
+                or confirmed_email != email
+                or str(identity.get("id")) != str(central_user_id)
+            ):
+                raise HTTPException(403, "Verify your SAGE email address before using KNOVA")
+        except httpx.HTTPError:
+            raise HTTPException(503, "Could not verify your SAGE account. Please try again")
 
         matches = await conn.fetch(
             """select p.id
@@ -201,7 +225,7 @@ async def current_user(credentials: HTTPAuthorizationCredentials = Depends(beare
     central_user_id = UUID(claims["sub"])
     issuer = claims["iss"]
     profile_id = (
-        await _resolve_central_profile(central_user_id, claims)
+        await _resolve_central_profile(central_user_id, claims, credentials.credentials)
         if issuer == CENTRAL_ISSUER
         else central_user_id
     )
