@@ -1,6 +1,8 @@
 name: KNOVA backend validation
 
 on:
+  push:
+    branches: [feature/school-class-selection]
   pull_request:
     branches: [main]
     paths:
