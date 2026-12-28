@@ -48,7 +48,6 @@ export default function GuardianPortal() {
         <article className="q" key={request.consent_id}>
           <p className="meta">Approval requested {date(request.requested_at)}</p>
           <h2>{request.student_name || 'Student'}</h2>
-          <p>Date of birth: {date(request.date_of_birth)}</p>
           <p>This student listed your verified email as their parent or guardian. Approving will allow you to view their learning summary.</p>
           <button disabled={busyId !== null} onClick={() => approve(request)}>
             {busyId === request.consent_id ? 'Approving…' : 'Approve child link'}
