@@ -31,7 +31,7 @@ async def require_guardian(user: dict = Depends(current_user)) -> dict:
 @router.post("/activate")
 async def activate_guardian(user: dict = Depends(current_user)):
     account = await verified_account(user)
-    if (account["raw_user_meta_data"] or {}).get("account_type") != "guardian":
+    if user.get("account_type") != "guardian":
         raise HTTPException(403, "This account was not registered as a parent or guardian")
     if user["role"] not in ("student", "guardian"):
         raise HTTPException(409, "This account cannot be converted to a guardian account")
@@ -44,7 +44,7 @@ async def activate_guardian(user: dict = Depends(current_user)):
 
 @router.get("/requests")
 async def pending_requests(user: dict = Depends(require_guardian)):
-    account = await verified_account(user["id"])
+    account = await verified_account(user)
     rows = await db.pool().fetch(
         """select c.id as consent_id, c.created_at as requested_at, c.guardian_name,
                   p.id as student_id, p.full_name as student_name
