@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS public.identity_links (
     REFERENCES public.profiles(id) ON DELETE RESTRICT,
   link_method text NOT NULL DEFAULT 'verified_email'
     CHECK (link_method IN ('verified_email', 'account_migration', 'same_uuid')),
-  linked_at timestamptz NOT NULL DEFAULT now()
+  linked_at timestamptz NOT NULL DEFAULT now(),
+  sage_profile_provisioned_at timestamptz
 );
 
 CREATE INDEX IF NOT EXISTS identity_links_knova_user_id_idx
