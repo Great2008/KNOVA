@@ -50,7 +50,7 @@ async def migrate_legacy_knova_account(user: dict = Depends(legacy_current_user)
     try:
         async with httpx.AsyncClient(timeout=12.0) as client:
             response = await client.post(
-                f"{SAGE_INTEGRATION_URL}/api/v1/integration/knova-account-migration",
+                f"{SAGE_INTEGRATION_URL}/knova-account-migration",
                 content=body,
                 headers={
                     "Content-Type": "application/json",
