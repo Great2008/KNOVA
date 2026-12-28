@@ -34,7 +34,7 @@ async def migrate_legacy_knova_account(user: dict = Depends(legacy_current_user)
     """
     if len(INTEGRATION_SECRET) < 32 or not SAGE_INTEGRATION_URL:
         raise HTTPException(503, "Shared account migration is not configured")
-    if user["role"] not in ("student", "guardian"):
+    if user["role"] not in ("student", "guardian", "admin"):
         raise HTTPException(403, "Only student and guardian accounts can be migrated through this flow")
 
     payload = {
