@@ -7,6 +7,7 @@ import accounts
 import challenges
 import db
 import integration
+import guardian
 import mocks
 import questions
 import quizzes
@@ -27,6 +28,7 @@ app = FastAPI(title="READS API", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["Authorization", "Content-Type"], expose_headers=["Content-Disposition"])
 app.include_router(accounts.router)
 app.include_router(integration.router)
+app.include_router(guardian.router)
 app.include_router(questions.router)
 app.include_router(challenges.router)
 app.include_router(quizzes.router)
