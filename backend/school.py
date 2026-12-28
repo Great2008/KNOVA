@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import db
 from accounts import account_view
@@ -26,6 +26,7 @@ CURRENT = SHOWN + "where user_id = $1 and status in ('pending_school', 'active',
 
 
 class Join(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     school_code: str = Field(min_length=8, max_length=14)
     class_id: UUID
     agree: bool
