@@ -1,5 +1,4 @@
 from datetime import date
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -91,7 +90,7 @@ async def approve_request(consent_id: int, user: dict = Depends(require_guardian
             """insert into public.guardian_links
                  (guardian_user_id, student_user_id, consent_id, relationship)
                values ($1, $2, $3, 'guardian')
-               on conflict (consent_id) do nothing""",
+               on conflict do nothing""",
             user["id"],
             request["user_id"],
             consent_id,
