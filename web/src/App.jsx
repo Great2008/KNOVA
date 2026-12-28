@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, supabase } from './lib.js'
 import Onboarding from './Onboarding.jsx'
 import Study from './Study.jsx'
+import GuardianPortal from './GuardianPortal.jsx'
 
 function SignIn() {
   const [isNew, setNew] = useState(false)
@@ -10,13 +11,22 @@ function SignIn() {
 
   async function send(event) {
     event.preventDefault()
-    const { name, email, password } = Object.fromEntries(new FormData(event.target))
+    const { name, email, password, account_type } = Object.fromEntries(new FormData(event.target))
     setBusy(true)
     const { data, error } = isNew
-      ? await supabase.auth.signUp({ email, password, options: { data: { full_name: name }, emailRedirectTo: location.origin } })
+      ? await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: { full_name: name, account_type: account_type || 'student' },
+            emailRedirectTo: location.origin,
+          },
+        })
       : await supabase.auth.signInWithPassword({ email, password })
     setBusy(false)
-    setNote(error ? error.message : isNew && !data.session ? 'Check your email to confirm your account, then sign in.' : '')
+    setNote(error ? error.message : isNew && !data.session
+      ? 'Check your email to confirm your account, then sign in.'
+      : '')
   }
 
   return (
@@ -27,7 +37,15 @@ function SignIn() {
         <p>Practise for your UTME with KNOVA.</p>
       </div>
       <form className="card" onSubmit={send}>
-        {isNew && <label>Full name<input name="name" required minLength={2} /></label>}
+        {isNew && <>
+          <label>Full name<input name="name" required minLength={2} /></label>
+          <label>Account type
+            <select name="account_type" defaultValue="student">
+              <option value="student">Student</option>
+              <option value="guardian">Parent / Guardian</option>
+            </select>
+          </label>
+        </>}
         <label>Email<input name="email" type="email" required /></label>
         <label>Password<input name="password" type="password" required minLength={8} /></label>
         <button disabled={busy}>{isNew ? 'Create account' : 'Sign in'}</button>
@@ -52,7 +70,17 @@ export default function App() {
   }, [])
 
   const userId = session?.user.id
-  const load = () => { setError(''); api('/me').then(setMe).catch((e) => setError(e.message)) }
+  const load = async () => {
+    setError('')
+    try {
+      let account = await api('/me')
+      if (session?.user?.user_metadata?.account_type === 'guardian' && account.role !== 'guardian') {
+        await api('/guardian/activate', 'POST')
+        account = await api('/me')
+      }
+      setMe(account)
+    } catch (e) { setError(e.message) }
+  }
   useEffect(() => { setMe(null); if (userId) load() }, [userId])
 
   let page
@@ -60,6 +88,7 @@ export default function App() {
   else if (!session) page = <SignIn />
   else if (error) page = <main><p role="alert">{error}</p><button onClick={load}>Try again</button></main>
   else if (!me) page = <main><p>Loading your account…</p></main>
+  else if (me.role === 'guardian') page = <GuardianPortal />
   else if (me.ready || me.role === 'admin') page = <Study />
   else page = <Onboarding me={me} onChange={setMe} />
 
@@ -67,7 +96,7 @@ export default function App() {
     <>
       {session && <header>
         <strong><img src="/mark-light.png" alt="" width="40" />KNOVA</strong>
-        {!(me?.ready || me?.role === 'admin') && <button onClick={() => supabase.auth.signOut()}>Sign out</button>}
+        <button onClick={() => supabase.auth.signOut()}>Sign out</button>
       </header>}
       {page}
     </>
