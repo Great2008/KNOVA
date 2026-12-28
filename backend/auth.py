@@ -262,6 +262,13 @@ async def current_user(credentials: HTTPAuthorizationCredentials = Depends(beare
         raise HTTPException(403, "No KNOVA profile is linked to this account")
     if row["status"] != "active":
         raise HTTPException(403, "This account is not active")
+    email_verified = claims.get("email_verified", True)
+    if issuer == LOCAL_ISSUER:
+        local_confirmed = await db.pool().fetchval(
+            "select email_confirmed_at is not null from auth.users where id = $1",
+            central_user_id,
+        )
+        email_verified = bool(local_confirmed)
     if issuer == CENTRAL_ISSUER and row["role"] == "student":
         await _ensure_sage_student_profile(central_user_id, profile_id, claims)
     return {
@@ -270,7 +277,7 @@ async def current_user(credentials: HTTPAuthorizationCredentials = Depends(beare
         "identity_id": str(central_user_id),
         "identity_issuer": issuer,
         "account_type": (claims.get("user_metadata") or {}).get("account_type"),
-        "email_verified": claims.get("email_verified", True),
+        "email_verified": email_verified,
     }
 
 
