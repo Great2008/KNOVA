@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { api, supabase } from './lib.js'
+import { api, migrateLegacyAccount, legacySupabase, supabase } from './lib.js'
 import Onboarding from './Onboarding.jsx'
 import Study from './Study.jsx'
 import GuardianPortal from './GuardianPortal.jsx'
 
 function SignIn() {
   const [isNew, setNew] = useState(false)
+  const [isMigration, setMigration] = useState(false)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -13,20 +14,41 @@ function SignIn() {
     event.preventDefault()
     const { name, email, password, account_type } = Object.fromEntries(new FormData(event.target))
     setBusy(true)
-    const { data, error } = isNew
-      ? await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { full_name: name, account_type: account_type || 'student' },
-            emailRedirectTo: location.origin,
-          },
-        })
-      : await supabase.auth.signInWithPassword({ email, password })
-    setBusy(false)
-    setNote(error ? error.message : isNew && !data.session
-      ? 'Check your email to confirm your account, then sign in.'
-      : '')
+    setNote('')
+    try {
+      if (isMigration) {
+        const { error } = await legacySupabase.auth.signInWithPassword({ email, password })
+        if (error) throw error
+        const result = await migrateLegacyAccount()
+        await legacySupabase.auth.signOut()
+        setMigration(false)
+        setNew(false)
+        setNote(result.status === 'created'
+          ? result.password_setup_email_sent
+            ? 'Your KNOVA account is connected to SAGE. Check your email to set your shared password. You may choose the same password you used in KNOVA.'
+            : 'Your SAGE account was created. Open SAGE and use Forgot password to set your shared password.'
+          : 'A SAGE account already exists for this email. Sign in with that SAGE password; your KNOVA history will link automatically.')
+      } else {
+        const { data, error } = isNew
+          ? await supabase.auth.signUp({
+              email,
+              password,
+              options: {
+                data: { full_name: name, account_type: account_type || 'student' },
+                emailRedirectTo: location.origin,
+              },
+            })
+          : await supabase.auth.signInWithPassword({ email, password })
+        if (error) throw error
+        setNote(isNew && !data.session
+          ? 'Check your email to confirm your shared SAGE account, then sign in here or on SAGE.'
+          : '')
+      }
+    } catch (error) {
+      setNote(error?.message || 'Authentication failed. Please try again.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -35,6 +57,7 @@ function SignIn() {
         <img src="/mark-light.png" alt="" width="132" />
         <h1>Learn. Grow. Excel.</h1>
         <p>Practise for your UTME with KNOVA.</p>
+        <p>One account works across SAGE and KNOVA.</p>
       </div>
       <form className="card" onSubmit={send}>
         {isNew && <>
@@ -46,13 +69,16 @@ function SignIn() {
             </select>
           </label>
         </>}
-        <label>Email<input name="email" type="email" required /></label>
-        <label>Password<input name="password" type="password" required minLength={8} /></label>
-        <button disabled={busy}>{isNew ? 'Create account' : 'Sign in'}</button>
+        <label>Email<input name="email" type="email" required autoComplete="email" /></label>
+        <label>{isMigration ? 'Current KNOVA password' : 'Password'}<input name="password" type="password" required minLength={8} autoComplete="current-password" /></label>
+        <button disabled={busy}>{busy ? 'Please wait…' : isMigration ? 'Connect my KNOVA account' : isNew ? 'Create shared account' : 'Sign in'}</button>
       </form>
       <p role="status">{note}</p>
-      <button className="link" onClick={() => { setNew(!isNew); setNote('') }}>
+      {!isMigration && <button className="link" onClick={() => { setNew(!isNew); setNote('') }}>
         {isNew ? 'I already have an account' : 'Create a new account'}
+      </button>}
+      <button className="link" onClick={() => { setMigration(!isMigration); setNew(false); setNote('') }}>
+        {isMigration ? 'Back to shared sign in' : 'I already have a KNOVA account — connect it to SAGE'}
       </button>
     </main>
   )

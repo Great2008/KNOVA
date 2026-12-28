@@ -10,3 +10,7 @@ POLICY_VERSION = "2026-12"
 # School linking talks to SAGE. Both values must be set for it to work.
 SAGE_INTEGRATION_URL = os.getenv("SAGE_INTEGRATION_URL", "").rstrip("/")
 INTEGRATION_SECRET = os.getenv("INTEGRATION_SECRET", "")
+
+# Central identity authority: the SAGE Supabase Auth issuer.
+IDENTITY_SUPABASE_URL = os.getenv("IDENTITY_SUPABASE_URL", "").rstrip("/")
+IDENTITY_SUPABASE_PUBLISHABLE_KEY = os.getenv("IDENTITY_SUPABASE_PUBLISHABLE_KEY", "")

@@ -12,27 +12,26 @@ def age_on(born: date, today: date) -> int:
     return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
 
 
-async def verified_account(user_id):
-    row = await db.pool().fetchrow(
-        "select email, email_confirmed_at, raw_user_meta_data from auth.users where id = $1",
-        user_id,
-    )
-    if row is None or not row["email"] or row["email_confirmed_at"] is None:
-        raise HTTPException(403, "Verify your email address before using the guardian portal")
-    return row
+async def verified_account(user: dict):
+    # A KNOVA session now comes from the central SAGE Auth authority. A valid
+    # password session is issued only after the account's email is confirmed.
+    email = (user.get("email") or "").strip()
+    if not email or user.get("email_verified") is False:
+        raise HTTPException(403, "Verify your SAGE email address before using the guardian portal")
+    return {"email": email}
 
 
 async def require_guardian(user: dict = Depends(current_user)) -> dict:
     if user["role"] != "guardian":
         raise HTTPException(403, "Guardian account required")
-    await verified_account(user["id"])
+    await verified_account(user)
     return user
 
 
 @router.post("/activate")
 async def activate_guardian(user: dict = Depends(current_user)):
-    account = await verified_account(user["id"])
-    if (account["raw_user_meta_data"] or {}).get("account_type") != "guardian":
+    account = await verified_account(user)
+    if user.get("account_type") != "guardian":
         raise HTTPException(403, "This account was not registered as a parent or guardian")
     if user["role"] not in ("student", "guardian"):
         raise HTTPException(409, "This account cannot be converted to a guardian account")
@@ -45,7 +44,7 @@ async def activate_guardian(user: dict = Depends(current_user)):
 
 @router.get("/requests")
 async def pending_requests(user: dict = Depends(require_guardian)):
-    account = await verified_account(user["id"])
+    account = await verified_account(user)
     rows = await db.pool().fetch(
         """select c.id as consent_id, c.created_at as requested_at, c.guardian_name,
                   p.id as student_id, p.full_name as student_name
