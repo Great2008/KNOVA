@@ -1,6 +1,7 @@
 import os
 import unittest
 from unittest.mock import patch
+from unittest.mock import patch
 
 os.environ.setdefault("SUPABASE_URL", "https://knova-test.supabase.co")
 os.environ.setdefault("DATABASE_URL", "postgresql://knova:test@localhost/knova_test")
@@ -11,13 +12,14 @@ from auth import allowed_issuers, initial_role
 
 class SharedIdentityTests(unittest.TestCase):
     def test_only_local_and_configured_central_issuers_are_allowed(self):
-        self.assertEqual(
-            allowed_issuers(),
-            {
-                "https://knova-test.supabase.co/auth/v1",
-                "https://sage-test.supabase.co/auth/v1",
-            },
-        )
+        with patch("auth.CENTRAL_ISSUER", "https://sage-test.supabase.co/auth/v1"):
+            self.assertEqual(
+                allowed_issuers(),
+                {
+                    "https://knova-test.supabase.co/auth/v1",
+                    "https://sage-test.supabase.co/auth/v1",
+                },
+            )
 
     def test_unknown_issuer_is_not_trusted(self):
         self.assertNotIn("https://attacker.example/auth/v1", allowed_issuers())
