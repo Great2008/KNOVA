@@ -1,4 +1,8 @@
+import os
 import unittest
+
+os.environ.setdefault("SUPABASE_URL", "https://knova-test.supabase.co")
+os.environ.setdefault("DATABASE_URL", "postgresql://knova:test@localhost/knova_test")
 
 from integration import signature_for, signature_is_valid
 
