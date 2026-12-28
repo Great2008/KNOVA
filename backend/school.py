@@ -4,12 +4,12 @@ import json
 import logging
 import re
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import db
 from accounts import account_view
@@ -21,13 +21,14 @@ log = logging.getLogger("uvicorn.error")
 UNREACHABLE = "Your school's system is not reachable right now. Try again shortly"
 CODE_PATTERN = re.compile(r"^[A-HJ-NP-Z2-9]{8}$")
 
-SHOWN = "select id, link_ref, status, created_at as linked_at, institution_name as institution, class_name, admission_number from school_links "
+SHOWN = "select id, link_ref, status, created_at as linked_at, institution_name as institution, class_name, class_id from school_links "
 CURRENT = SHOWN + "where user_id = $1 and status in ('pending_school', 'active', 'rejected') order by id desc limit 1"
 
 
 class Join(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     school_code: str = Field(min_length=8, max_length=14)
-    admission_number: str = Field(min_length=1, max_length=40)
+    class_id: UUID
     agree: bool
 
 
@@ -115,6 +116,20 @@ async def my_link(user: dict = Depends(current_user)):
     return public(row)
 
 
+@router.get("/classes")
+async def list_classes(school_code: str, user: dict = Depends(current_user)):
+    code = "".join(ch for ch in school_code.upper() if ch.isalnum())
+    if not CODE_PATTERN.match(code):
+        raise HTTPException(404, "That school code is not valid")
+    res = await sage_post("links.classes", "/links/classes", {"school_code": code})
+    if res.status_code == 404:
+        raise HTTPException(404, "That school code is not valid, or the school has no active classes")
+    if res.status_code != 200:
+        log.error("SAGE class lookup failed: status %s, detail %r", res.status_code, detail_of(res))
+        raise HTTPException(503, UNREACHABLE)
+    return res.json()
+
+
 @router.post("/join")
 async def join(body: Join, user: dict = Depends(current_user)):
     if not body.agree:
@@ -135,15 +150,16 @@ async def join(body: Join, user: dict = Depends(current_user)):
     # An earlier request the school rejected is closed when the student tries again.
     await db.pool().execute("update school_links set status = 'revoked', revoked_at = now() where user_id = $1 and status = 'rejected'", user["id"])
     link_ref = uuid4()
-    admission = " ".join(body.admission_number.split())
     res = await sage_post(
         "links.request",
         "/links/request",
         {"school_code": code, "link_ref": str(link_ref), "display_name": me["full_name"] or "Student",
-         "admission_number": admission, "terms_version": POLICY_VERSION},
+         "class_id": str(body.class_id), "terms_version": POLICY_VERSION},
     )
     if res.status_code == 404 and detail_of(res) == "Invalid code":
         raise HTTPException(404, "That school code is not valid")
+    if res.status_code == 422:
+        raise HTTPException(422, "Choose a class offered by this school")
     if res.status_code != 200:
         # A 404 here with any other message means the route was not found: check SAGE_INTEGRATION_URL and SAGE's deployment.
         log.error("SAGE refused the link request: status %s, detail %r", res.status_code, detail_of(res))
@@ -151,8 +167,8 @@ async def join(body: Join, user: dict = Depends(current_user)):
     school = res.json()
     try:
         await db.pool().execute(
-            "insert into school_links (link_ref, user_id, institution_name, class_name, admission_number, status, terms_version) values ($1, $2, $3, $4, $5, $6, $7)",
-            link_ref, user["id"], school["institution"], school.get("class_name"), admission, school["status"], POLICY_VERSION,
+            "insert into school_links (link_ref, user_id, institution_name, class_name, class_id, admission_number, status, terms_version) values ($1, $2, $3, $4, $5, NULL, $6, $7)",
+            link_ref, user["id"], school["institution"], school.get("class_name"), body.class_id, school["status"], POLICY_VERSION,
         )
     except asyncpg.UniqueViolationError:
         await tell_sage_revoked(link_ref)  # two requests raced. Undo the second one in SAGE
