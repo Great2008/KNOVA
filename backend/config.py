@@ -13,3 +13,4 @@ INTEGRATION_SECRET = os.getenv("INTEGRATION_SECRET", "")
 
 # Central identity authority: the SAGE Supabase Auth issuer.
 IDENTITY_SUPABASE_URL = os.getenv("IDENTITY_SUPABASE_URL", "").rstrip("/")
+IDENTITY_SUPABASE_PUBLISHABLE_KEY = os.getenv("IDENTITY_SUPABASE_PUBLISHABLE_KEY", "")
