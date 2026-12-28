@@ -83,37 +83,47 @@ async def _resolve_central_profile(central_user_id: UUID, claims: dict, access_t
         raise HTTPException(403, "Verify your email address with SAGE before using KNOVA")
 
     pool = db.pool()
+    linked = await pool.fetchrow(
+        "select knova_user_id from public.identity_links where central_user_id = $1",
+        central_user_id,
+    )
+    if linked:
+        return linked["knova_user_id"]
+
+    # Verify the central identity and its confirmed email before attempting
+    # any email-based account link. This network request is outside a DB transaction.
+    if not IDENTITY_SUPABASE_PUBLISHABLE_KEY:
+        raise HTTPException(503, "Central identity verification is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            identity_response = await client.get(
+                f"{IDENTITY_SUPABASE_URL}/auth/v1/user",
+                headers={
+                    "apikey": IDENTITY_SUPABASE_PUBLISHABLE_KEY,
+                    "Authorization": f"Bearer {access_token}",
+                },
+            )
+        if identity_response.status_code != 200:
+            raise HTTPException(401, "Verify your SAGE email address before using KNOVA")
+        identity = identity_response.json()
+        confirmed_email = (identity.get("email") or "").strip().casefold()
+        if (
+            identity.get("email_confirmed_at") is None
+            or confirmed_email != email
+            or str(identity.get("id")) != str(central_user_id)
+        ):
+            raise HTTPException(403, "Verify your SAGE email address before using KNOVA")
+    except httpx.HTTPError:
+        raise HTTPException(503, "Could not verify your SAGE account. Please try again")
+
     async with pool.acquire() as conn, conn.transaction():
+        # Recheck after verification to make simultaneous first logins idempotent.
         linked = await conn.fetchrow(
             "select knova_user_id from public.identity_links where central_user_id = $1",
             central_user_id,
         )
         if linked:
             return linked["knova_user_id"]
-
-        if not IDENTITY_SUPABASE_PUBLISHABLE_KEY:
-            raise HTTPException(503, "Central identity verification is not configured")
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                identity_response = await client.get(
-                    f"{IDENTITY_SUPABASE_URL}/auth/v1/user",
-                    headers={
-                        "apikey": IDENTITY_SUPABASE_PUBLISHABLE_KEY,
-                        "Authorization": f"Bearer {access_token}",
-                    },
-                )
-            if identity_response.status_code != 200:
-                raise HTTPException(401, "Verify your SAGE email address before using KNOVA")
-            identity = identity_response.json()
-            confirmed_email = (identity.get("email") or "").strip().casefold()
-            if (
-                identity.get("email_confirmed_at") is None
-                or confirmed_email != email
-                or str(identity.get("id")) != str(central_user_id)
-            ):
-                raise HTTPException(403, "Verify your SAGE email address before using KNOVA")
-        except httpx.HTTPError:
-            raise HTTPException(503, "Could not verify your SAGE account. Please try again")
 
         matches = await conn.fetch(
             """select p.id
@@ -133,17 +143,24 @@ async def _resolve_central_profile(central_user_id: UUID, claims: dict, access_t
             knova_user_id = matches[0]["id"]
             link_method = "verified_email"
         else:
-            # A SAGE-only account receives a new KNOVA profile using the central
-            # UUID. Existing KNOVA profiles and all their academic foreign keys
-            # are left untouched.
-            profile_id_match = await conn.fetchrow(
-                "select id from public.profiles where id = $1",
+            same_uuid = await conn.fetchrow(
+                """select p.id from public.profiles p
+                   join auth.users u on u.id = p.id
+                   where p.id = $1 and lower(trim(u.email)) = $2
+                     and u.email_confirmed_at is not null and u.deleted_at is null""",
                 central_user_id,
+                email,
             )
-            if profile_id_match:
+            if same_uuid:
                 knova_user_id = central_user_id
                 link_method = "same_uuid"
             else:
+                collision = await conn.fetchval(
+                    "select exists(select 1 from public.profiles where id = $1)",
+                    central_user_id,
+                )
+                if collision:
+                    raise HTTPException(409, "This identity cannot be linked automatically. Contact support.")
                 metadata = claims.get("user_metadata") or {}
                 full_name = (metadata.get("full_name") or claims.get("name") or "").strip() or None
                 role = initial_role(metadata)
@@ -158,10 +175,17 @@ async def _resolve_central_profile(central_user_id: UUID, claims: dict, access_t
                 knova_user_id = central_user_id
                 link_method = "same_uuid"
 
+        other_link = await conn.fetchrow(
+            "select central_user_id from public.identity_links where knova_user_id = $1",
+            knova_user_id,
+        )
+        if other_link and other_link["central_user_id"] != central_user_id:
+            raise HTTPException(409, "This KNOVA profile is already linked to another SAGE identity")
+
         await conn.execute(
             """insert into public.identity_links (central_user_id, knova_user_id, link_method)
                values ($1, $2, $3)
-               on conflict (central_user_id) do nothing""",
+               on conflict do nothing""",
             central_user_id,
             knova_user_id,
             link_method,
