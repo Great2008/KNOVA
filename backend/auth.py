@@ -1,13 +1,18 @@
+import hashlib
+import hmac
+import json
 import logging
+import time
 from functools import lru_cache
 from uuid import UUID
 
+import httpx
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 import db
-from config import IDENTITY_SUPABASE_URL, SUPABASE_URL
+from config import IDENTITY_SUPABASE_URL, INTEGRATION_SECRET, SAGE_INTEGRATION_URL, SUPABASE_URL
 
 LOCAL_ISSUER = f"{SUPABASE_URL.rstrip('/')}/auth/v1"
 CENTRAL_ISSUER = f"{IDENTITY_SUPABASE_URL.rstrip('/')}/auth/v1" if IDENTITY_SUPABASE_URL else ""
@@ -146,6 +151,51 @@ async def _resolve_central_profile(central_user_id: UUID, claims: dict) -> UUID:
         return resolved["knova_user_id"]
 
 
+async def _ensure_sage_student_profile(central_user_id: UUID, profile_id: UUID, claims: dict) -> None:
+    if not SAGE_INTEGRATION_URL or len(INTEGRATION_SECRET) < 32:
+        return
+    provisioned = await db.pool().fetchval(
+        "select sage_profile_provisioned_at from public.identity_links where central_user_id = $1",
+        central_user_id,
+    )
+    if provisioned is not None:
+        return
+    email = (claims.get("email") or "").strip().casefold()
+    metadata = claims.get("user_metadata") or {}
+    full_name = (metadata.get("full_name") or claims.get("name") or "").strip()
+    body = json.dumps(
+        {"central_user_id": str(central_user_id), "email": email, "full_name": full_name},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+    timestamp = str(int(time.time()))
+    signature = hmac.new(
+        INTEGRATION_SECRET.encode(),
+        f"{timestamp}.knova.user.provision.".encode() + body,
+        hashlib.sha256,
+    ).hexdigest()
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(
+                f"{SAGE_INTEGRATION_URL}/api/v1/integration/knova-user-provision",
+                content=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Timestamp": timestamp,
+                    "X-Signature": signature,
+                },
+            )
+        response.raise_for_status()
+        await db.pool().execute(
+            "update public.identity_links set sage_profile_provisioned_at = now() where central_user_id = $1",
+            central_user_id,
+        )
+    except (httpx.HTTPError, ValueError) as error:
+        # KNOVA access remains available; the idempotent provisioning call retries
+        # on the user's next authenticated request.
+        log.warning("SAGE profile provisioning is pending (%s)", type(error).__name__)
+
+
 async def current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)) -> dict:
     claims = verify_access_token(credentials.credentials)
     central_user_id = UUID(claims["sub"])
@@ -164,6 +214,8 @@ async def current_user(credentials: HTTPAuthorizationCredentials = Depends(beare
         raise HTTPException(403, "No KNOVA profile is linked to this account")
     if row["status"] != "active":
         raise HTTPException(403, "This account is not active")
+    if issuer == CENTRAL_ISSUER and row["role"] == "student":
+        await _ensure_sage_student_profile(central_user_id, profile_id, claims)
     return {
         **dict(row),
         "email": claims.get("email"),
