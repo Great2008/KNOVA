@@ -225,7 +225,7 @@ async def _ensure_sage_student_profile(central_user_id: UUID, profile_id: UUID, 
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             response = await client.post(
-                f"{SAGE_INTEGRATION_URL}/api/v1/integration/knova-user-provision",
+                f"{SAGE_INTEGRATION_URL}/knova-user-provision",
                 content=body,
                 headers={
                     "Content-Type": "application/json",
