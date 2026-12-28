@@ -41,9 +41,9 @@ export default function Onboarding({ me, onChange }) {
   else if (me.guardian_consent === 'required') step = (
     <form onSubmit={(e) => save('/me/consent/guardian', 'POST', fields(e))}>
       <h1>Add a parent or guardian</h1>
-      <p>You are under 18, so they need to approve your account.</p>
+      <p>You are under 18, so your parent or guardian must verify their email and approve your account before protected learning features open.</p>
       <label>Their name<input name="guardian_name" required minLength={2} /></label>
-      <label>Their email or phone<input name="guardian_contact" required minLength={5} /></label>
+      <label>Parent or guardian email<input name="guardian_contact" type="email" required /></label>
       <button>Save guardian</button>
     </form>
   )
