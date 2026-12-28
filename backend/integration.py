@@ -1,7 +1,6 @@
 """Signed internal endpoints used by SAGE for cross-platform account checks."""
 import hashlib
 import hmac
-import json
 import re
 import time
 
@@ -66,7 +65,7 @@ async def active_email(body: bytes = Depends(signed_email_check)):
         raise HTTPException(422, "Invalid email check request")
 
     email = data.email.strip().casefold()
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(422, "Enter a valid email address")
 
     try:
