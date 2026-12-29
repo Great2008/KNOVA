@@ -8,6 +8,7 @@ function date(value) {
 export default function GuardianPortal() {
   const [requests, setRequests] = useState([])
   const [children, setChildren] = useState([])
+  const [schoolRequests, setSchoolRequests] = useState([])
   const [busyId, setBusyId] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -15,9 +16,10 @@ export default function GuardianPortal() {
   async function refresh() {
     setError('')
     try {
-      const [pending, linked] = await Promise.all([api('/guardian/requests'), api('/guardian/children')])
+      const [pending, linked, schoolPending] = await Promise.all([api('/guardian/requests'), api('/guardian/children'), api('/guardian/school-requests')])
       setRequests(pending)
       setChildren(linked)
+      setSchoolRequests(schoolPending)
     } catch (e) { setError(e.message) }
     setLoading(false)
   }
@@ -29,6 +31,16 @@ export default function GuardianPortal() {
     setError('')
     try {
       await api(`/guardian/requests/${request.consent_id}/approve`, 'POST')
+      await refresh()
+    } catch (e) { setError(e.message) }
+    setBusyId(null)
+  }
+
+  async function decideSchool(request, decision) {
+    setBusyId(request.request_id)
+    setError('')
+    try {
+      await api(`/guardian/school-requests/${request.request_id}/${decision}`, 'POST')
       await refresh()
     } catch (e) { setError(e.message) }
     setBusyId(null)
@@ -52,6 +64,22 @@ export default function GuardianPortal() {
           <button disabled={busyId !== null} onClick={() => approve(request)}>
             {busyId === request.consent_id ? 'Approving…' : 'Approve child link'}
           </button>
+        </article>
+      ))}
+      <h2>School connection approvals</h2>
+      {!loading && schoolRequests.length === 0 && <p>No school connection requests need your approval.</p>}
+      {schoolRequests.map((request) => (
+        <article className="q" key={request.request_id}>
+          <p className="meta">School connection request · {date(request.requested_at)}</p>
+          <h2>{request.student_name || 'Student'}</h2>
+          <p>{request.institution_name} · {request.class_name}</p>
+          <p>The student is asking to share their name, class and learning results with this school. Approve only if you agree.</p>
+          <div className="actions">
+            <button disabled={busyId !== null} onClick={() => decideSchool(request, 'approve')}>
+              {busyId === request.request_id ? 'Processing…' : 'Approve school link'}
+            </button>
+            <button className="ghost" disabled={busyId !== null} onClick={() => decideSchool(request, 'reject')}>Decline</button>
+          </div>
         </article>
       ))}
       <h2>My children</h2>

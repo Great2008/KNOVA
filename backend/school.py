@@ -113,6 +113,16 @@ async def my_link(user: dict = Depends(current_user)):
         row = await refresh_from_sage(row)
         if row["status"] == "revoked":
             row = None
+    if row is None:
+        pending = await db.pool().fetchrow(
+            """select institution_name as institution, class_name, status
+               from public.school_link_consents
+               where student_user_id = $1 and status = 'pending_guardian'
+               order by requested_at desc limit 1""",
+            user["id"],
+        )
+        if pending:
+            return dict(pending)
     return public(row)
 
 
@@ -131,6 +141,43 @@ async def list_classes(school_code: str, user: dict = Depends(current_user)):
 
 
 @router.post("/join")
+async def create_link_for_student(student_id, school_code: str, class_id: UUID, terms_version: str):
+    """Create the SAGE request only after the student/guardian consent gate has passed."""
+    me = await account_view(student_id)
+    if await db.pool().fetchval(
+        "select 1 from school_links where user_id = $1 and status in ('pending_school', 'active')",
+        student_id,
+    ):
+        raise HTTPException(409, "You already have a school request or link. Leave it before you send another")
+    link_ref = uuid4()
+    res = await sage_post(
+        "links.request",
+        "/links/request",
+        {"school_code": school_code, "link_ref": str(link_ref),
+         "display_name": me["full_name"] or "Student", "class_id": str(class_id),
+         "terms_version": terms_version},
+    )
+    if res.status_code == 404 and detail_of(res) == "Invalid code":
+        raise HTTPException(404, "That school code is no longer valid")
+    if res.status_code == 422:
+        raise HTTPException(422, "Choose a class offered by this school")
+    if res.status_code != 200:
+        log.error("SAGE refused the link request: status %s, detail %r", res.status_code, detail_of(res))
+        raise HTTPException(503, UNREACHABLE)
+    school_data = res.json()
+    try:
+        await db.pool().execute(
+            "insert into school_links (link_ref, user_id, institution_name, class_name, class_id, admission_number, status, terms_version) values ($1, $2, $3, $4, $5, NULL, $6, $7)",
+            link_ref, student_id, school_data["institution"], school_data.get("class_name"),
+            class_id, school_data["status"], terms_version,
+        )
+    except asyncpg.UniqueViolationError:
+        await tell_sage_revoked(link_ref)
+        raise HTTPException(409, "You already have a school request or link. Leave it before you send another")
+    return public(await db.pool().fetchrow(CURRENT, student_id))
+
+
+@router.post("/join")
 async def join(body: Join, user: dict = Depends(current_user)):
     if not body.agree:
         raise HTTPException(422, "Tick the box to agree before you send your request")
@@ -139,41 +186,59 @@ async def join(body: Join, user: dict = Depends(current_user)):
         raise HTTPException(409, "Add your date of birth in your profile first")
     if not me["terms_accepted"]:
         raise HTTPException(409, "Accept the terms before you join a school")
-    if me["is_minor"]:
-        raise HTTPException(409, "Linking to a school for students under 18 needs a guardian's approval. That is coming soon")
     code = "".join(ch for ch in body.school_code.upper() if ch.isalnum())
     if not CODE_PATTERN.match(code):
         raise HTTPException(404, "That school code is not valid")
-    if await db.pool().fetchval("select 1 from school_links where user_id = $1 and status in ('pending_school', 'active')", user["id"]):
+    if await db.pool().fetchval(
+        "select 1 from school_links where user_id = $1 and status in ('pending_school', 'active')",
+        user["id"],
+    ):
         raise HTTPException(409, "You already have a school request or link. Leave it before you send another")
 
-    # An earlier request the school rejected is closed when the student tries again.
-    await db.pool().execute("update school_links set status = 'revoked', revoked_at = now() where user_id = $1 and status = 'rejected'", user["id"])
-    link_ref = uuid4()
-    res = await sage_post(
-        "links.request",
-        "/links/request",
-        {"school_code": code, "link_ref": str(link_ref), "display_name": me["full_name"] or "Student",
-         "class_id": str(body.class_id), "terms_version": POLICY_VERSION},
-    )
-    if res.status_code == 404 and detail_of(res) == "Invalid code":
-        raise HTTPException(404, "That school code is not valid")
-    if res.status_code == 422:
-        raise HTTPException(422, "Choose a class offered by this school")
-    if res.status_code != 200:
-        # A 404 here with any other message means the route was not found: check SAGE_INTEGRATION_URL and SAGE's deployment.
-        log.error("SAGE refused the link request: status %s, detail %r", res.status_code, detail_of(res))
+    # Resolve school/class labels without disclosing the student's identity to SAGE.
+    classes_response = await sage_post("links.classes", "/links/classes", {"school_code": code})
+    if classes_response.status_code == 404:
+        raise HTTPException(404, "That school code is not valid, or the school has no active classes")
+    if classes_response.status_code != 200:
         raise HTTPException(503, UNREACHABLE)
-    school = res.json()
-    try:
+    school_data = classes_response.json()
+    selected = next((item for item in school_data.get("classes", []) if str(item.get("id")) == str(body.class_id)), None)
+    if selected is None:
+        raise HTTPException(422, "Choose a class offered by this school")
+
+    if me["is_minor"]:
         await db.pool().execute(
-            "insert into school_links (link_ref, user_id, institution_name, class_name, class_id, admission_number, status, terms_version) values ($1, $2, $3, $4, $5, NULL, $6, $7)",
-            link_ref, user["id"], school["institution"], school.get("class_name"), body.class_id, school["status"], POLICY_VERSION,
+            "update school_links set status = 'revoked', revoked_at = now() where user_id = $1 and status = 'rejected'",
+            user["id"],
         )
-    except asyncpg.UniqueViolationError:
-        await tell_sage_revoked(link_ref)  # two requests raced. Undo the second one in SAGE
-        raise HTTPException(409, "You already have a school request or link. Leave it before you send another")
-    return public(await db.pool().fetchrow(CURRENT, user["id"]))
+        has_guardian = await db.pool().fetchval(
+            "select 1 from public.guardian_links where student_user_id = $1 and status = 'active' limit 1",
+            user["id"],
+        )
+        if not has_guardian:
+            raise HTTPException(409, "A verified parent or guardian must be linked to your KNOVA account before you can request a school connection")
+        try:
+            await db.pool().execute(
+                """insert into public.school_link_consents
+                   (student_user_id, institution_name, class_name, school_code, class_id, terms_version)
+                   values ($1, $2, $3, $4, $5, $6)""",
+                user["id"], school_data["institution"], selected["name"], code,
+                body.class_id, POLICY_VERSION,
+            )
+        except asyncpg.UniqueViolationError:
+            raise HTTPException(409, "You already have a school connection request awaiting guardian approval")
+        return {
+            "status": "pending_guardian",
+            "institution": school_data["institution"],
+            "class_name": selected["name"],
+        }
+
+    # An earlier rejected request is closed when the student tries again.
+    await db.pool().execute(
+        "update school_links set status = 'revoked', revoked_at = now() where user_id = $1 and status = 'rejected'",
+        user["id"],
+    )
+    return await create_link_for_student(user["id"], code, body.class_id, POLICY_VERSION)
 
 
 @router.post("/leave")
