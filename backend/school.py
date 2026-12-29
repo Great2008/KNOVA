@@ -140,7 +140,6 @@ async def list_classes(school_code: str, user: dict = Depends(current_user)):
     return res.json()
 
 
-@router.post("/join")
 async def create_link_for_student(student_id, school_code: str, class_id: UUID, terms_version: str):
     """Create the SAGE request only after the student/guardian consent gate has passed."""
     me = await account_view(student_id)
