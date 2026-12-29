@@ -23,11 +23,11 @@ export default function GuardianPortal() {
     setError('')
     try {
       const [pending, linked, schoolPending] = await Promise.all([api('/guardian/requests'), api('/guardian/children'), api('/guardian/school-requests')])
-      const identity = await api('/guardian/reads-id')
-      setReadsIdentity(identity)
       setRequests(pending)
       setChildren(linked)
       setSchoolRequests(schoolPending)
+      try { setReadsIdentity(await api('/guardian/reads-id')) }
+      catch { setReadsIdentity(null) }
     } catch (e) { setError(e.message) }
     setLoading(false)
   }
