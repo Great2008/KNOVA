@@ -1,4 +1,5 @@
 from datetime import date
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -97,6 +98,99 @@ async def approve_request(consent_id: int, user: dict = Depends(require_guardian
             consent_id,
         )
     return {"approved": True, "student_id": str(request["user_id"])}
+
+
+@router.get("/school-requests")
+async def school_requests(user: dict = Depends(require_guardian)):
+    rows = await db.pool().fetch(
+        """select sc.id as request_id, sc.requested_at, sc.institution_name, sc.class_name,
+                  p.id as student_id, p.full_name as student_name
+           from public.school_link_consents sc
+           join public.guardian_links gl
+             on gl.student_user_id = sc.student_user_id
+            and gl.guardian_user_id = $1 and gl.status = 'active'
+           join public.profiles p on p.id = sc.student_user_id
+           where sc.status = 'pending_guardian'
+             and p.date_of_birth is not null
+             and p.date_of_birth > current_date - interval '18 years'
+           order by sc.requested_at desc""",
+        user["id"],
+    )
+    return [dict(row) for row in rows]
+
+
+@router.post("/school-requests/{request_id}/approve")
+async def approve_school_request(request_id: UUID, user: dict = Depends(require_guardian)):
+    # Claim the request once so two guardians cannot create duplicate SAGE links.
+    async with db.pool().acquire() as conn, conn.transaction():
+        request = await conn.fetchrow(
+            """update public.school_link_consents sc
+               set status = 'approving'
+               where sc.id = $1 and sc.status = 'pending_guardian'
+                 and exists (
+                   select 1 from public.guardian_links gl
+                   where gl.student_user_id = sc.student_user_id
+                     and gl.guardian_user_id = $2 and gl.status = 'active'
+                 )
+               returning sc.id, sc.student_user_id, sc.school_code, sc.class_id, sc.terms_version""",
+            request_id, user["id"],
+        )
+        if request is None:
+            raise HTTPException(404, "This school approval request is no longer available")
+        student = await conn.fetchrow(
+            """select date_of_birth from public.profiles
+               where id = $1 for update""",
+            request["student_user_id"],
+        )
+        if student is None or student["date_of_birth"] is None or age_on(student["date_of_birth"], date.today()) >= 18:
+            await conn.execute(
+                """update public.school_link_consents
+                   set status = 'cancelled', decided_at = now()
+                   where id = $1""",
+                request_id,
+            )
+            raise HTTPException(409, "Guardian approval is only available for students under 18")
+
+    try:
+        import school
+        await school.create_link_for_student(
+            request["student_user_id"], request["school_code"],
+            request["class_id"], request["terms_version"],
+        )
+    except Exception:
+        await db.pool().execute(
+            """update public.school_link_consents
+               set status = 'pending_guardian'
+               where id = $1 and status = 'approving'""",
+            request_id,
+        )
+        raise
+
+    await db.pool().execute(
+        """update public.school_link_consents
+           set status = 'approved', decided_at = now(), decided_by_guardian_id = $2
+           where id = $1 and status = 'approving'""",
+        request_id, user["id"],
+    )
+    return {"approved": True}
+
+
+@router.post("/school-requests/{request_id}/reject")
+async def reject_school_request(request_id: UUID, user: dict = Depends(require_guardian)):
+    result = await db.pool().execute(
+        """update public.school_link_consents sc
+           set status = 'rejected', decided_at = now(), decided_by_guardian_id = $2
+           where sc.id = $1 and sc.status = 'pending_guardian'
+             and exists (
+               select 1 from public.guardian_links gl
+               where gl.student_user_id = sc.student_user_id
+                 and gl.guardian_user_id = $2 and gl.status = 'active'
+             )""",
+        request_id, user["id"],
+    )
+    if result.endswith(" 0"):
+        raise HTTPException(404, "This school approval request is no longer available")
+    return {"rejected": True}
 
 
 @router.get("/children")
