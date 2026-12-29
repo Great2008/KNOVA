@@ -1,5 +1,6 @@
 from datetime import date
 from uuid import UUID
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -7,6 +8,7 @@ import db
 from auth import current_user
 
 router = APIRouter(prefix="/api/guardian", tags=["guardian"])
+log = logging.getLogger("uvicorn.error")
 
 
 def age_on(born: date, today: date) -> int:
@@ -59,6 +61,7 @@ async def pending_requests(user: dict = Depends(require_guardian)):
            order by c.created_at desc""",
         account["email"],
     )
+    await sync_reads_guardian_identity(user)
     return [dict(row) for row in rows]
 
 
@@ -227,3 +230,41 @@ async def children(user: dict = Depends(require_guardian)):
         user["id"],
     )
     return [dict(row) for row in rows]
+
+async def sync_reads_guardian_identity(user: dict) -> None:
+    """Publish only currently verified guardian and school links to SAGE."""
+    central_id = user.get("identity_id")
+    if not central_id or not user.get("email"):
+        return
+    rows = await db.pool().fetch(
+        """select gl.id as guardian_link_ref, child_identity.central_user_id as child_auth_user_id,
+                  sl.link_ref as school_link_ref
+           from public.guardian_links gl
+           join public.identity_links child_identity on child_identity.knova_user_id = gl.student_user_id
+           join public.school_links sl on sl.user_id = gl.student_user_id and sl.status = 'active'
+           where gl.guardian_user_id = $1 and gl.status = 'active'
+           order by gl.id, sl.created_at""",
+        user["id"],
+    )
+    payload = {
+        "central_user_id": str(central_id),
+        "email": str(user["email"]).strip().casefold(),
+        "full_name": str(user.get("full_name") or ""),
+        "links": [
+            {
+                "guardian_link_ref": str(row["guardian_link_ref"]),
+                "child_auth_user_id": str(row["child_auth_user_id"]),
+                "school_link_ref": str(row["school_link_ref"]),
+            }
+            for row in rows
+        ],
+    }
+    try:
+        import school
+        response = await school.sage_post(
+            "knova.guardian.identity.sync", "/guardian-identity-sync", payload
+        )
+        if response.status_code != 200:
+            log.warning("SAGE guardian identity sync returned HTTP %s", response.status_code)
+    except Exception as error:
+        log.warning("SAGE guardian identity sync deferred (%s)", type(error).__name__)
