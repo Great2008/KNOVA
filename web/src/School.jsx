@@ -64,6 +64,7 @@ export default function School() {
     setBusy(false)
   }
 
+  const guardianWaiting = link?.status === 'pending_guardian'
   const waiting = link?.status === 'pending_school'
   const active = link?.status === 'active'
   const rejected = link?.status === 'rejected'
@@ -78,6 +79,7 @@ export default function School() {
           <h2>{link.institution}</h2>
           {link.class_name && <p>{link.class_name}</p>}
           <p className="meta">
+            {guardianWaiting && 'Your request is waiting for your parent or guardian to approve sharing your school information.'}
             {waiting && 'Request sent. Waiting for your school to approve it.'}
             {active && 'Linked. Your school can see your name, class and quiz results.'}
             {rejected && 'Your school did not approve this request. Check the school code and selected class, then try again.'}
