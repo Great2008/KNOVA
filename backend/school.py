@@ -207,6 +207,10 @@ async def join(body: Join, user: dict = Depends(current_user)):
         raise HTTPException(422, "Choose a class offered by this school")
 
     if me["is_minor"]:
+        await db.pool().execute(
+            "update school_links set status = 'revoked', revoked_at = now() where user_id = $1 and status = 'rejected'",
+            user["id"],
+        )
         has_guardian = await db.pool().fetchval(
             "select 1 from public.guardian_links where student_user_id = $1 and status = 'active' limit 1",
             user["id"],
