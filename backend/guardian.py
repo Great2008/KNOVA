@@ -1,8 +1,9 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from uuid import UUID
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 
 import db
 from auth import current_user
@@ -195,6 +196,17 @@ async def reject_school_request(request_id: UUID, user: dict = Depends(require_g
     return {"rejected": True}
 
 
+
+class CollectorAuthorizationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    child_id: UUID
+    school_link_ref: UUID
+    collector_reads_user_id: str = Field(pattern=r"^RDS-[A-F0-9]{10}$")
+    valid_from: datetime
+    valid_until: datetime
+    max_uses: int = Field(default=1, ge=1, le=20)
+
+
 @router.get("/children")
 async def children(user: dict = Depends(require_guardian)):
     rows = await db.pool().fetch(
@@ -231,6 +243,52 @@ async def children(user: dict = Depends(require_guardian)):
     )
     await sync_reads_guardian_identity(user)
     return [dict(row) for row in rows]
+
+
+@router.post("/collectors")
+async def request_child_collector(body: CollectorAuthorizationRequest, user: dict = Depends(require_guardian)):
+    """A verified guardian requests a time- and use-limited school-approved collector credential."""
+    await sync_reads_guardian_identity(user)
+    child = await db.pool().fetchrow(
+        """select gl.id as guardian_link_ref, il.central_user_id as child_auth_user_id,
+                  sl.link_ref, sl.status
+           from public.guardian_links gl
+           join public.identity_links il on il.knova_user_id=gl.student_user_id
+           join public.school_links sl on sl.user_id=gl.student_user_id
+           where gl.guardian_user_id=$1 and gl.student_user_id=$2
+             and gl.status='active' and sl.link_ref=$3 and sl.status='active'""",
+        user["id"], body.child_id, body.school_link_ref,
+    )
+    if child is None:
+        raise HTTPException(403, "This child does not have an active guardian-approved school link")
+    now = datetime.now(timezone.utc)
+    start = body.valid_from
+    end = body.valid_until
+    if start.tzinfo is None or end.tzinfo is None or start < now or end <= start or end > start.replace() + __import__("datetime").timedelta(days=30):
+        raise HTTPException(422, "Choose a future validity period of no more than 30 days")
+    import school
+    payload = {
+        "central_user_id": str(user["identity_id"]),
+        "email": str(user["email"]).strip().casefold(),
+        "child_auth_user_id": str(child["child_auth_user_id"]),
+        "school_link_ref": str(child["link_ref"]),
+        "collector_reads_user_id": body.collector_reads_user_id,
+        "valid_from": start.isoformat(),
+        "valid_until": end.isoformat(),
+        "max_uses": body.max_uses,
+    }
+    response = await school.sage_post(
+        "knova.guardian.collector.request", "/guardian-collector-request", payload
+    )
+    if response.status_code == 403:
+        raise HTTPException(403, "The school link or collector identity could not be authorised")
+    if response.status_code == 422:
+        raise HTTPException(422, "The collector identity or validity period is invalid")
+    if response.status_code != 200:
+        raise HTTPException(503, "Could not submit the collector request to SAGE. Try again shortly")
+    return response.json()
+
+
 
 async def sync_reads_guardian_identity(user: dict) -> None:
     """Publish only currently verified guardian and school links to SAGE."""
