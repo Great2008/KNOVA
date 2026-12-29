@@ -124,32 +124,31 @@ async def approve_school_request(request_id: UUID, user: dict = Depends(require_
     # Claim the request once so two guardians cannot create duplicate SAGE links.
     async with db.pool().acquire() as conn, conn.transaction():
         request = await conn.fetchrow(
-            """update public.school_link_consents sc
-               set status = 'approving'
+            """select sc.id, sc.student_user_id, sc.school_code, sc.class_id, sc.terms_version,
+                      p.date_of_birth
+               from public.school_link_consents sc
+               join public.profiles p on p.id = sc.student_user_id
                where sc.id = $1 and sc.status = 'pending_guardian'
+                 and p.date_of_birth is not null
+                 and p.date_of_birth > current_date - interval '18 years'
                  and exists (
                    select 1 from public.guardian_links gl
                    where gl.student_user_id = sc.student_user_id
                      and gl.guardian_user_id = $2 and gl.status = 'active'
                  )
-               returning sc.id, sc.student_user_id, sc.school_code, sc.class_id, sc.terms_version""",
+               for update of sc""",
             request_id, user["id"],
         )
         if request is None:
             raise HTTPException(404, "This school approval request is no longer available")
-        student = await conn.fetchrow(
-            """select date_of_birth from public.profiles
-               where id = $1 for update""",
-            request["student_user_id"],
+        claimed = await conn.fetchrow(
+            """update public.school_link_consents set status = 'approving'
+               where id = $1 and status = 'pending_guardian'
+               returning id""",
+            request_id,
         )
-        if student is None or student["date_of_birth"] is None or age_on(student["date_of_birth"], date.today()) >= 18:
-            await conn.execute(
-                """update public.school_link_consents
-                   set status = 'cancelled', decided_at = now()
-                   where id = $1""",
-                request_id,
-            )
-            raise HTTPException(409, "Guardian approval is only available for students under 18")
+        if claimed is None:
+            raise HTTPException(409, "This school request is already being processed")
 
     try:
         import school
