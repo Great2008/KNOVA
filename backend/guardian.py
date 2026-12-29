@@ -220,7 +220,7 @@ async def children(user: dict = Depends(require_guardian)):
              select user_id, coalesce(sum(amount), 0) as points
              from public.points_ledger group by user_id
            ), school as (
-             select distinct on (user_id) user_id, institution_name, class_name, status
+             select distinct on (user_id) user_id, institution_name, class_name, status, link_ref
              from public.school_links where status in ('active', 'pending_school')
              order by user_id, id desc
            )
@@ -229,7 +229,7 @@ async def children(user: dict = Depends(require_guardian)):
                   coalesce(cs.average_score, 0) as average_score,
                   cs.last_assessment_at,
                   coalesce(b.points, 0) as points,
-                  s.institution_name as school_name, s.class_name, s.status as school_status
+                  s.institution_name as school_name, s.class_name, s.status as school_status, s.link_ref as school_link_ref
            from public.guardian_links gl
            join public.profiles p on p.id = gl.student_user_id
            left join child_stats cs on cs.user_id = p.id
