@@ -17,11 +17,14 @@ export default function GuardianPortal() {
   const [collectorUntil, setCollectorUntil] = useState('')
   const [collectorMaxUses, setCollectorMaxUses] = useState(1)
   const [collectorCredential, setCollectorCredential] = useState('')
+  const [readsIdentity, setReadsIdentity] = useState(null)
 
   async function refresh() {
     setError('')
     try {
       const [pending, linked, schoolPending] = await Promise.all([api('/guardian/requests'), api('/guardian/children'), api('/guardian/school-requests')])
+      const identity = await api('/guardian/reads-id')
+      setReadsIdentity(identity)
       setRequests(pending)
       setChildren(linked)
       setSchoolRequests(schoolPending)
@@ -144,6 +147,12 @@ export default function GuardianPortal() {
           <button className="ghost" onClick={() => navigator.clipboard.writeText(collectorCredential)}>Copy credential</button>
         </div>}
       </article>
+      {readsIdentity && <article className="q">
+        <h2>Your READS family identity</h2>
+        <p><strong>READS User ID:</strong> {readsIdentity.reads_user_id}</p>
+        <p><strong>Family card:</strong> {readsIdentity.family_card_number}</p>
+        <p className="meta">Your family card is linked to children authorised at each participating school. Set or change your PIN and view the digital QR card from My READS ID in SAGE.</p>
+      </article>}
       <h2>My children</h2>
       {!loading && children.length === 0 && <p>Approved children will appear here.</p>}
       {children.map((child) => (
