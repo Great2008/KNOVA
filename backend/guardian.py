@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 import logging
 
@@ -264,7 +264,7 @@ async def request_child_collector(body: CollectorAuthorizationRequest, user: dic
     now = datetime.now(timezone.utc)
     start = body.valid_from
     end = body.valid_until
-    if start.tzinfo is None or end.tzinfo is None or start < now or end <= start or end > start.replace() + __import__("datetime").timedelta(days=30):
+    if start.tzinfo is None or end.tzinfo is None or start < now or end <= start or end > start + timedelta(days=30):
         raise HTTPException(422, "Choose a future validity period of no more than 30 days")
     import school
     payload = {
