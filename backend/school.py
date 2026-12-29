@@ -113,6 +113,16 @@ async def my_link(user: dict = Depends(current_user)):
         row = await refresh_from_sage(row)
         if row["status"] == "revoked":
             row = None
+    if row is None:
+        pending = await db.pool().fetchrow(
+            """select institution_name as institution, class_name, status
+               from public.school_link_consents
+               where student_user_id = $1 and status = 'pending_guardian'
+               order by requested_at desc limit 1""",
+            user["id"],
+        )
+        if pending:
+            return dict(pending)
     return public(row)
 
 
