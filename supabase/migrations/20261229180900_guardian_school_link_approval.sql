@@ -2,6 +2,8 @@
 CREATE TABLE IF NOT EXISTS public.school_link_consents (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     student_user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+    institution_name text NOT NULL,
+    class_name text NOT NULL,
     school_code text NOT NULL CHECK (school_code ~ '^[A-HJ-NP-Z2-9]{8}$'),
     class_id uuid NOT NULL,
     terms_version text NOT NULL,
