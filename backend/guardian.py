@@ -290,7 +290,7 @@ async def request_child_collector(body: CollectorAuthorizationRequest, user: dic
 
 
 
-async def sync_reads_guardian_identity(user: dict) -> None:
+async def sync_reads_guardian_identity(user: dict) -> dict | None:
     """Publish only currently verified guardian and school links to SAGE."""
     central_id = user.get("identity_id")
     if not central_id or not user.get("email"):
@@ -325,5 +325,17 @@ async def sync_reads_guardian_identity(user: dict) -> None:
         )
         if response.status_code != 200:
             log.warning("SAGE guardian identity sync returned HTTP %s", response.status_code)
+            return None
+        return response.json()
     except Exception as error:
         log.warning("SAGE guardian identity sync deferred (%s)", type(error).__name__)
+        return None
+
+@router.get("/reads-id")
+async def reads_id(user: dict = Depends(require_guardian)):
+    result = await sync_reads_guardian_identity(user)
+    if result is None:
+        raise HTTPException(503, "Your READS identity is temporarily unavailable. Refresh and try again.")
+    return result
+
+
