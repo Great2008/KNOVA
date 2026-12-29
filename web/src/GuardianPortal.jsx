@@ -12,6 +12,11 @@ export default function GuardianPortal() {
   const [busyId, setBusyId] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [collectorChild, setCollectorChild] = useState('')
+  const [collectorReadsId, setCollectorReadsId] = useState('')
+  const [collectorUntil, setCollectorUntil] = useState('')
+  const [collectorMaxUses, setCollectorMaxUses] = useState(1)
+  const [collectorCredential, setCollectorCredential] = useState('')
 
   async function refresh() {
     setError('')
@@ -32,6 +37,31 @@ export default function GuardianPortal() {
     try {
       await api(`/guardian/requests/${request.consent_id}/approve`, 'POST')
       await refresh()
+    } catch (e) { setError(e.message) }
+    setBusyId(null)
+  }
+
+  async function requestCollector() {
+    const child = children.find(item => item.student_id === collectorChild)
+    if (!child?.school_link_ref || !collectorReadsId.trim() || !collectorUntil) {
+      setError('Choose a child with an active school link, enter the collector READS User ID and validity end.')
+      return
+    }
+    setBusyId('collector')
+    setError('')
+    setCollectorCredential('')
+    try {
+      const result = await api('/guardian/collectors', 'POST', {
+        child_id: child.student_id,
+        school_link_ref: child.school_link_ref,
+        collector_reads_user_id: collectorReadsId.trim().toUpperCase(),
+        valid_from: new Date().toISOString(),
+        valid_until: new Date(collectorUntil).toISOString(),
+        max_uses: Number(collectorMaxUses),
+      })
+      setCollectorCredential(result.collector_credential)
+      setCollectorReadsId('')
+      setError('')
     } catch (e) { setError(e.message) }
     setBusyId(null)
   }
@@ -82,6 +112,38 @@ export default function GuardianPortal() {
           </div>
         </article>
       ))}
+      <h2>Authorise a child collector</h2>
+      <article className="q">
+        <p>Request a temporary pickup credential for someone you authorise to collect one of your children. The school must approve the request before the credential can be used.</p>
+        <label>Child
+          <select value={collectorChild} onChange={e => setCollectorChild(e.target.value)}>
+            <option value="">Choose a child…</option>
+            {children.filter(child => child.school_status === 'active' && child.school_link_ref).map(child => (
+              <option key={child.student_id} value={child.student_id}>{child.student_name} · {child.school_name}</option>
+            ))}
+          </select>
+        </label>
+        <label>Collector READS User ID
+          <input value={collectorReadsId} onChange={e => setCollectorReadsId(e.target.value.toUpperCase())} placeholder="RDS-XXXXXXXXXX" autoComplete="off" />
+        </label>
+        <label>Credential valid until
+          <input type="datetime-local" value={collectorUntil} onChange={e => setCollectorUntil(e.target.value)} />
+        </label>
+        <label>Maximum collections
+          <select value={collectorMaxUses} onChange={e => setCollectorMaxUses(Number(e.target.value))}>
+            {[1,2,3,5,10,20].map(value => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>
+        <button disabled={busyId !== null || !collectorChild || !collectorReadsId.trim() || !collectorUntil} onClick={requestCollector}>
+          {busyId === 'collector' ? 'Submitting…' : 'Request school approval'}
+        </button>
+        {collectorCredential && <div className="q">
+          <strong>Temporary collector credential</strong>
+          <p>Share this credential privately with the authorised collector. It is usable only after the school approves it. This credential is shown once.</p>
+          <code style={{wordBreak:'break-all'}}>{collectorCredential}</code>
+          <button className="ghost" onClick={() => navigator.clipboard.writeText(collectorCredential)}>Copy credential</button>
+        </div>}
+      </article>
       <h2>My children</h2>
       {!loading && children.length === 0 && <p>Approved children will appear here.</p>}
       {children.map((child) => (
