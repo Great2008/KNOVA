@@ -229,6 +229,7 @@ async def children(user: dict = Depends(require_guardian)):
            order by p.full_name""",
         user["id"],
     )
+    await sync_reads_guardian_identity(user)
     return [dict(row) for row in rows]
 
 async def sync_reads_guardian_identity(user: dict) -> None:
@@ -243,7 +244,7 @@ async def sync_reads_guardian_identity(user: dict) -> None:
            join public.identity_links child_identity on child_identity.knova_user_id = gl.student_user_id
            join public.school_links sl on sl.user_id = gl.student_user_id and sl.status = 'active'
            where gl.guardian_user_id = $1 and gl.status = 'active'
-           order by gl.id, sl.created_at""",
+           order by gl.id, sl.id""",
         user["id"],
     )
     payload = {
