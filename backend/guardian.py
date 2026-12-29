@@ -30,7 +30,7 @@ async def require_guardian(user: dict = Depends(current_user)) -> dict:
 
 @router.post("/activate")
 async def activate_guardian(user: dict = Depends(current_user)):
-    account = await verified_account(user)
+    await verified_account(user)
     if user.get("account_type") != "guardian":
         raise HTTPException(403, "This account was not registered as a parent or guardian")
     if user["role"] not in ("student", "guardian"):
@@ -63,7 +63,9 @@ async def pending_requests(user: dict = Depends(require_guardian)):
 
 @router.post("/requests/{consent_id}/approve")
 async def approve_request(consent_id: int, user: dict = Depends(require_guardian)):
-    account = await verified_account(user["id"])
+    # current_user supplies a profile dictionary; passing only its UUID here
+    # caused verified_account() to call .get() on a UUID and return HTTP 500.
+    account = await verified_account(user)
     async with db.pool().acquire() as conn, conn.transaction():
         request = await conn.fetchrow(
             """select c.id, c.user_id, p.date_of_birth
