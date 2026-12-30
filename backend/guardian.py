@@ -245,6 +245,49 @@ async def children(user: dict = Depends(require_guardian)):
     return [dict(row) for row in rows]
 
 
+@router.get("/collectors")
+async def guardian_collectors(user: dict = Depends(require_guardian)):
+    """Return collector requests owned by this verified guardian across linked schools."""
+    if not user.get("identity_id") or not user.get("email"):
+        raise HTTPException(409, "Your central READS identity is not available yet")
+    import school
+    response = await school.sage_post(
+        "knova.guardian.collectors.list",
+        "/guardian-collectors",
+        {
+            "central_user_id": str(user["identity_id"]),
+            "email": str(user["email"]).strip().casefold(),
+        },
+    )
+    if response.status_code != 200:
+        raise HTTPException(503, "Could not retrieve collector authorisations from READS. Try again shortly")
+    return response.json()
+
+
+@router.post("/collectors/{authorization_id}/revoke")
+async def revoke_guardian_collector(
+    authorization_id: UUID, user: dict = Depends(require_guardian)
+):
+    """A guardian can revoke their own pending or approved collector at any time."""
+    if not user.get("identity_id") or not user.get("email"):
+        raise HTTPException(409, "Your central READS identity is not available yet")
+    import school
+    response = await school.sage_post(
+        "knova.guardian.collector.revoke",
+        "/guardian-collector-revoke",
+        {
+            "central_user_id": str(user["identity_id"]),
+            "email": str(user["email"]).strip().casefold(),
+            "authorization_id": str(authorization_id),
+        },
+    )
+    if response.status_code == 404:
+        raise HTTPException(404, "This collector authorisation is no longer active or does not belong to your family")
+    if response.status_code != 200:
+        raise HTTPException(503, "Could not revoke the collector authorisation. Try again shortly")
+    return response.json()
+
+
 @router.post("/collectors")
 async def request_child_collector(body: CollectorAuthorizationRequest, user: dict = Depends(require_guardian)):
     """A verified guardian requests a time- and use-limited school-approved collector credential."""
