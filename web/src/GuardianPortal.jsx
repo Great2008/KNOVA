@@ -9,6 +9,7 @@ export default function GuardianPortal() {
   const [requests, setRequests] = useState([])
   const [children, setChildren] = useState([])
   const [schoolRequests, setSchoolRequests] = useState([])
+  const [collectors, setCollectors] = useState([])
   const [busyId, setBusyId] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -26,6 +27,8 @@ export default function GuardianPortal() {
       setRequests(pending)
       setChildren(linked)
       setSchoolRequests(schoolPending)
+      try { setCollectors(await api('/guardian/collectors').then(result => result.collectors || [])) }
+      catch { setCollectors([]) }
       try { setReadsIdentity(await api('/guardian/reads-id')) }
       catch { setReadsIdentity(null) }
     } catch (e) { setError(e.message) }
@@ -65,6 +68,17 @@ export default function GuardianPortal() {
       setCollectorCredential(result.collector_credential)
       setCollectorReadsId('')
       setError('')
+    } catch (e) { setError(e.message) }
+    setBusyId(null)
+  }
+
+  async function revokeCollector(item) {
+    if (!window.confirm(`Revoke ${item.collector_name || item.collector_reads_user_id}'s collection permission for ${item.child_name || 'this child'}?`)) return
+    setBusyId(item.authorization_id)
+    setError('')
+    try {
+      await api(`/guardian/collectors/${item.authorization_id}/revoke`, 'POST')
+      await refresh()
     } catch (e) { setError(e.message) }
     setBusyId(null)
   }
@@ -147,6 +161,21 @@ export default function GuardianPortal() {
           <button className="ghost" onClick={() => navigator.clipboard.writeText(collectorCredential)}>Copy credential</button>
         </div>}
       </article>
+      <h2>My authorised collectors</h2>
+      {!loading && collectors.length === 0 && <p>No collector authorisations have been requested.</p>}
+      {collectors.map((item) => (
+        <article className="q" key={item.authorization_id}>
+          <p className="meta">{item.school_name} · {item.child_name || 'Child'}</p>
+          <h3>{item.collector_name || item.collector_reads_user_id}</h3>
+          <p>Status: <strong>{item.status === 'pending_school' ? 'Awaiting school approval' : item.status}</strong></p>
+          <p className="meta">Valid until {item.valid_until ? new Date(item.valid_until).toLocaleString('en-NG') : '—'} · {item.uses} of {item.max_uses} collections used</p>
+          {(item.status === 'pending_school' || item.status === 'active') && (
+            <button className="ghost" disabled={busyId !== null} onClick={() => revokeCollector(item)}>
+              {busyId === item.authorization_id ? 'Revoking…' : 'Revoke permission'}
+            </button>
+          )}
+        </article>
+      ))}
       {readsIdentity && <article className="q">
         <h2>Your READS family identity</h2>
         <p><strong>READS User ID:</strong> {readsIdentity.reads_user_id}</p>
