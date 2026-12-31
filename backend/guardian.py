@@ -381,4 +381,23 @@ async def reads_id(user: dict = Depends(require_guardian)):
         raise HTTPException(503, "Your READS identity is temporarily unavailable. Refresh and try again.")
     return result
 
-
+@router.get("/report-cards")
+async def guardian_report_cards(user: dict = Depends(require_guardian)):
+    """Show only published reports returned by SAGE for actively linked children."""
+    if not user.get("identity_id") or not user.get("email"):
+        raise HTTPException(409, "Your central READS identity is not available yet")
+    await sync_reads_guardian_identity(user)
+    import school
+    response = await school.sage_post(
+        "knova.guardian.report-cards.list",
+        "/guardian-report-cards",
+        {
+            "central_user_id": str(user["identity_id"]),
+            "email": str(user["email"]).strip().casefold(),
+        },
+    )
+    if response.status_code != 200:
+        log.error("SAGE guardian report-card lookup failed: status %s", response.status_code)
+        raise HTTPException(503, "Could not retrieve school report cards right now. Try again shortly")
+    payload = response.json()
+    return {"report_cards": payload.get("report_cards", [])}
