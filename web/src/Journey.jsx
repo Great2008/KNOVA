@@ -35,6 +35,14 @@ export default function Journey({ onPractice }) {
       </section>
       <h1>My learning journey</h1>
       <p>Track your topic practice, strongest results and what to study next.</p>
+      {journey?.recommended_next_topic && (
+        <section className="q">
+          <p className="meta">YOUR NEXT STEP</p>
+          <h2>{journey.recommended_next_topic.name}</h2>
+          <p>{journey.recommended_next_topic.subject} · {journey.recommended_next_topic.reason === 'not_practised' ? 'You have not practised this topic yet.' : 'Revisit this topic to strengthen your results.'}</p>
+          <button onClick={() => onPractice(journey.recommended_next_topic.topic_id)}>Start recommended practice</button>
+        </section>
+      )}
       <p role="alert">{error}</p>
       {!error && journey?.subjects?.length === 0 && <p>No published topics are available for your selected subjects yet.</p>}
       {journey?.subjects?.map(subject => (
