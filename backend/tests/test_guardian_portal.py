@@ -1,6 +1,10 @@
 import unittest
 from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException
+import guardian
 from guardian import age_on
 
 
@@ -13,6 +17,60 @@ class GuardianAgeTests(unittest.TestCase):
 
     def test_birthday_not_yet_reached(self):
         self.assertEqual(age_on(date(2008, 12, 29), date(2026, 12, 28)), 17)
+
+
+class GuardianCollectorSelfServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_guardian_can_list_only_via_signed_sage_integration(self):
+        expected = {"collectors": [{"authorization_id": "auth-1", "status": "active"}]}
+        response = SimpleNamespace(status_code=200, json=lambda: expected)
+        user = {"identity_id": "central-guardian-id", "email": "parent@example.com"}
+        with patch("school.sage_post", new=AsyncMock(return_value=response)) as sage_post:
+            result = await guardian.guardian_collectors(user)
+        self.assertEqual(result, expected)
+        sage_post.assert_awaited_once_with(
+            "knova.guardian.collectors.list",
+            "/guardian-collectors",
+            {"central_user_id": "central-guardian-id", "email": "parent@example.com"},
+        )
+
+    async def test_guardian_revoke_is_scoped_to_central_identity(self):
+        response = SimpleNamespace(
+            status_code=200,
+            json=lambda: {"revoked": True, "authorization_id": "auth-2"},
+        )
+        user = {"identity_id": "central-guardian-id", "email": "parent@example.com"}
+        with patch("school.sage_post", new=AsyncMock(return_value=response)) as sage_post:
+            result = await guardian.revoke_guardian_collector(
+                __import__("uuid").UUID("00000000-0000-0000-0000-000000000002"), user
+            )
+        self.assertTrue(result["revoked"])
+        self.assertEqual(
+            sage_post.await_args.args,
+            (
+                "knova.guardian.collector.revoke",
+                "/guardian-collector-revoke",
+                {
+                    "central_user_id": "central-guardian-id",
+                    "email": "parent@example.com",
+                    "authorization_id": "00000000-0000-0000-0000-000000000002",
+                },
+            ),
+        )
+
+    async def test_guardian_cannot_revoke_unknown_or_other_family_authorisation(self):
+        response = SimpleNamespace(status_code=404, json=lambda: {})
+        user = {"identity_id": "central-guardian-id", "email": "parent@example.com"}
+        with patch("school.sage_post", new=AsyncMock(return_value=response)):
+            with self.assertRaises(HTTPException) as raised:
+                await guardian.revoke_guardian_collector(
+                    __import__("uuid").UUID("00000000-0000-0000-0000-000000000003"), user
+                )
+        self.assertEqual(raised.exception.status_code, 404)
+
+    async def test_collector_actions_require_central_identity(self):
+        with self.assertRaises(HTTPException) as raised:
+            await guardian.guardian_collectors({"email": "parent@example.com"})
+        self.assertEqual(raised.exception.status_code, 409)
 
 
 if __name__ == "__main__":
