@@ -5,6 +5,7 @@ import Mock from './Mock.jsx'
 import Sage from './Sage.jsx'
 import Admin from './Admin.jsx'
 import School from './School.jsx'
+import Journey from './Journey.jsx'
 
 const REASONS = {
   awarded: 'Points added.',
@@ -130,6 +131,7 @@ export default function Study() {
   const subjects = [...new Set(topics?.map((t) => t.subject))]
 
   const menu = <Menu points={points} go={setView} isAdmin={isAdmin} />
+  if (view === 'journey') return <><Journey onPractice={start} />{menu}</>
   if (view === 'points') return <><Points balance={points} />{menu}</>
   if (view === 'mock') return <Mock menu={menu} />
   if (view === 'school') return <><School />{menu}</>
