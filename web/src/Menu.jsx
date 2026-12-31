@@ -22,6 +22,7 @@ export function Menu({ points, go, isAdmin }) {
             <button className="tile big" autoFocus onClick={() => pick('home')}>Practise<small>Topic quizzes</small></button>
             <button className="tile gold" onClick={() => pick('points')}>{points}<small>points</small></button>
             <button className="tile green" onClick={() => pick('me')}>Profile<small>Your subjects</small></button>
+            <button className="tile" onClick={() => pick('journey')}>Learning journey<small>Your topic progress</small></button>
             <button className="tile purple" onClick={() => pick('mock')}>Mock exam<small>Timed practice</small></button>
             <button className="tile gold" onClick={() => pick('sage')}>SAGE<small>Revise mistakes</small></button>
             <button className="tile" onClick={() => pick('school')}>My school<small>Join your class</small></button>
