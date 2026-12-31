@@ -188,6 +188,103 @@ async def submit(attempt_id: int, body: Submit, user: dict = Depends(student)):
         return {**await quiz_view(conn, attempt), "points": {"awarded": points, "reason": why}}
 
 
+def build_learning_journey(rows: list[dict]) -> dict:
+    subjects: dict[str, dict] = {}
+    all_topics = []
+    for row in rows:
+        item = {
+            "topic_id": row["topic_id"],
+            "name": row["topic_name"],
+            "question_count": int(row["question_count"] or 0),
+            "completed_quizzes": int(row["attempt_count"] or 0),
+            "best_score": float(row["best_score"]) if row["best_score"] is not None else None,
+            "best_max_score": float(row["best_max_score"]) if row["best_max_score"] is not None else None,
+            "last_practised_at": row["last_practised_at"].isoformat() if row["last_practised_at"] else None,
+        }
+        item["accuracy_percent"] = (
+            round(100 * item["best_score"] / item["best_max_score"])
+            if item["best_score"] is not None and item["best_max_score"] else None
+        )
+        item["completed"] = item["completed_quizzes"] > 0
+        all_topics.append(item)
+        code = row["subject_code"]
+        subject = subjects.setdefault(code, {
+            "code": code, "name": row["subject_name"], "topic_count": 0,
+            "completed_topics": 0, "best_score_total": 0.0, "best_max_total": 0.0,
+            "topics": [],
+        })
+        subject["topic_count"] += 1
+        subject["completed_topics"] += int(item["completed"])
+        if item["best_score"] is not None and item["best_max_score"]:
+            subject["best_score_total"] += item["best_score"]
+            subject["best_max_total"] += item["best_max_score"]
+        subject["topics"].append(item)
+    result_subjects = []
+    for subject in subjects.values():
+        subject["progress_percent"] = round(100 * subject["completed_topics"] / subject["topic_count"]) if subject["topic_count"] else 0
+        subject["accuracy_percent"] = round(100 * subject["best_score_total"] / subject["best_max_total"]) if subject["best_max_total"] else None
+        subject.pop("best_score_total")
+        subject.pop("best_max_total")
+        result_subjects.append(subject)
+    result_subjects.sort(key=lambda item: item["name"])
+    completed = sum(item["completed"] for item in all_topics)
+    candidates = sorted(
+        all_topics,
+        key=lambda item: (
+            item["completed"],
+            item["accuracy_percent"] if item["accuracy_percent"] is not None else -1,
+            item["name"].casefold(),
+        ),
+    )
+    recommended = candidates[0] if candidates else None
+    if recommended:
+        recommended = {
+            "topic_id": recommended["topic_id"],
+            "name": recommended["name"],
+            "subject": next((subject["name"] for subject in result_subjects if any(topic["topic_id"] == recommended["topic_id"] for topic in subject["topics"])), ""),
+            "reason": "not_practised" if not recommended["completed"] else "needs_revision",
+        }
+    return {
+        "summary": {
+            "topic_count": len(all_topics),
+            "completed_topics": completed,
+            "progress_percent": round(100 * completed / len(all_topics)) if all_topics else 0,
+            "completed_quizzes": sum(item["completed_quizzes"] for item in all_topics),
+        },
+        "recommended_next_topic": recommended,
+        "subjects": result_subjects,
+    }
+
+
+@router.get("/me/learning-journey")
+async def learning_journey(user: dict = Depends(student)):
+    rows = await db.pool().fetch(
+        """with published_topics as (
+             select t.id as topic_id, t.name as topic_name, s.code as subject_code,
+                    s.name as subject_name, count(q.id)::int as question_count
+             from topics t
+             join subjects s on s.id=t.subject_id
+             join questions q on q.topic_id=t.id and q.status='published'
+             where s.id in (select subject_id from user_subjects where user_id=$1)
+             group by t.id,t.name,s.code,s.name
+           ), attempt_stats as (
+             select a.topic_id, count(*)::int as attempt_count,
+                    max(a.submitted_at) as last_practised_at,
+                    (array_agg(a.score order by a.score::numeric/nullif(a.max_score,0) desc,a.submitted_at desc))[1] as best_score,
+                    (array_agg(a.max_score order by a.score::numeric/nullif(a.max_score,0) desc,a.submitted_at desc))[1] as best_max_score
+             from attempts a
+             where a.user_id=$1 and a.kind='topic_quiz' and a.submitted_at is not null
+             group by a.topic_id
+           )
+           select p.topic_id,p.topic_name,p.subject_code,p.subject_name,p.question_count,
+                  coalesce(a.attempt_count,0) as attempt_count,a.best_score,a.best_max_score,a.last_practised_at
+           from published_topics p left join attempt_stats a on a.topic_id=p.topic_id
+           order by p.subject_code,p.topic_name""",
+        user["id"],
+    )
+    return build_learning_journey([dict(row) for row in rows])
+
+
 @router.get("/me/points")
 async def points(user: dict = Depends(current_user)):
     balance = await db.pool().fetchval("select coalesce(sum(amount), 0) from points_ledger where user_id = $1", user["id"])
