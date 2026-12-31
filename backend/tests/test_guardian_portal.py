@@ -73,5 +73,46 @@ class GuardianCollectorSelfServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 409)
 
 
+
+class GuardianReportCardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_guardian_report_cards_use_signed_central_sage_identity(self):
+        expected = {"report_cards": [{"id": "report-1", "snapshot": {"learner_name": "Child A"}}]}
+        response = SimpleNamespace(status_code=200, json=lambda: expected)
+        user = {
+            "id": "knova-guardian-id",
+            "identity_id": "central-guardian-id",
+            "email": "Parent@Example.com",
+        }
+        with patch("guardian.sync_reads_guardian_identity", new=AsyncMock()) as sync_identity, \
+             patch("school.sage_post", new=AsyncMock(return_value=response)) as sage_post:
+            result = await guardian.guardian_report_cards(user)
+        self.assertEqual(result, expected)
+        sync_identity.assert_awaited_once_with(user)
+        sage_post.assert_awaited_once_with(
+            "knova.guardian.report-cards.list",
+            "/guardian-report-cards",
+            {
+                "central_user_id": "central-guardian-id",
+                "email": "parent@example.com",
+            },
+        )
+
+    async def test_guardian_report_cards_require_central_identity(self):
+        with self.assertRaises(HTTPException) as raised:
+            await guardian.guardian_report_cards({"email": "parent@example.com"})
+        self.assertEqual(raised.exception.status_code, 409)
+
+    async def test_sage_unavailable_does_not_return_stale_report_cards(self):
+        response = SimpleNamespace(status_code=503, json=lambda: {})
+        user = {
+            "identity_id": "central-guardian-id",
+            "email": "parent@example.com",
+        }
+        with patch("guardian.sync_reads_guardian_identity", new=AsyncMock()), \
+             patch("school.sage_post", new=AsyncMock(return_value=response)):
+            with self.assertRaises(HTTPException) as raised:
+                await guardian.guardian_report_cards(user)
+        self.assertEqual(raised.exception.status_code, 503)
+
 if __name__ == "__main__":
     unittest.main()
