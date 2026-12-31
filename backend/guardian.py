@@ -386,7 +386,9 @@ async def guardian_report_cards(user: dict = Depends(require_guardian)):
     """Show only published reports returned by SAGE for actively linked children."""
     if not user.get("identity_id") or not user.get("email"):
         raise HTTPException(409, "Your central READS identity is not available yet")
-    await sync_reads_guardian_identity(user)
+    synced = await sync_reads_guardian_identity(user)
+    if synced is None:
+        raise HTTPException(503, "Could not refresh your current family and school links. Try again shortly")
     import school
     response = await school.sage_post(
         "knova.guardian.report-cards.list",
