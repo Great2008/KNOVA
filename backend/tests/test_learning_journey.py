@@ -42,6 +42,7 @@ class LearningJourneyTests(unittest.TestCase):
             "progress_percent": 0, "completed_quizzes": 0,
         })
         self.assertEqual(result["subjects"], [])
+        self.assertIsNone(result["recommended_next_topic"])
 
     def test_unattempted_topic_has_no_accuracy(self):
         result = build_learning_journey([{
