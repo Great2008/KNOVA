@@ -4,7 +4,7 @@ on:
   push:
     branches: [feature/school-class-selection]
   pull_request:
-    branches: [main]
+    branches: [main, feat/guardian-collector-self-service]
     paths:
       - "backend/**"
       - "web/**"
