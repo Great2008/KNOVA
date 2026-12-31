@@ -121,7 +121,7 @@ class GuardianReportCardTests(unittest.IsolatedAsyncioTestCase):
             "identity_id": "central-guardian-id",
             "email": "parent@example.com",
         }
-        with patch("guardian.sync_reads_guardian_identity", new=AsyncMock()), \
+        with patch("guardian.sync_reads_guardian_identity", new=AsyncMock(return_value={"synced": True})), \
              patch("school.sage_post", new=AsyncMock(return_value=response)):
             with self.assertRaises(HTTPException) as raised:
                 await guardian.guardian_report_cards(user)
