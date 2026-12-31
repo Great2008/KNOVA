@@ -228,6 +228,22 @@ def build_learning_journey(rows: list[dict]) -> dict:
         result_subjects.append(subject)
     result_subjects.sort(key=lambda item: item["name"])
     completed = sum(item["completed"] for item in all_topics)
+    candidates = sorted(
+        all_topics,
+        key=lambda item: (
+            item["completed"],
+            item["accuracy_percent"] if item["accuracy_percent"] is not None else -1,
+            item["name"].casefold(),
+        ),
+    )
+    recommended = candidates[0] if candidates else None
+    if recommended:
+        recommended = {
+            "topic_id": recommended["topic_id"],
+            "name": recommended["name"],
+            "subject": next((subject["name"] for subject in result_subjects if any(topic["topic_id"] == recommended["topic_id"] for topic in subject["topics"])), ""),
+            "reason": "not_practised" if not recommended["completed"] else "needs_revision",
+        }
     return {
         "summary": {
             "topic_count": len(all_topics),
@@ -235,6 +251,7 @@ def build_learning_journey(rows: list[dict]) -> dict:
             "progress_percent": round(100 * completed / len(all_topics)) if all_topics else 0,
             "completed_quizzes": sum(item["completed_quizzes"] for item in all_topics),
         },
+        "recommended_next_topic": recommended,
         "subjects": result_subjects,
     }
 
