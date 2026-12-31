@@ -8,6 +8,7 @@ function date(value) {
 export default function GuardianPortal() {
   const [requests, setRequests] = useState([])
   const [children, setChildren] = useState([])
+  const [reportCards, setReportCards] = useState([])
   const [schoolRequests, setSchoolRequests] = useState([])
   const [collectors, setCollectors] = useState([])
   const [busyId, setBusyId] = useState(null)
@@ -27,6 +28,13 @@ export default function GuardianPortal() {
       setRequests(pending)
       setChildren(linked)
       setSchoolRequests(schoolPending)
+      try {
+        const reports = await api('/guardian/report-cards')
+        setReportCards(reports.report_cards || [])
+      } catch (e) {
+        setReportCards([])
+        setError(e.message || 'School report cards are temporarily unavailable.')
+      }
       try { setCollectors(await api('/guardian/collectors').then(result => result.collectors || [])) }
       catch { setCollectors([]) }
       try { setReadsIdentity(await api('/guardian/reads-id')) }
@@ -182,6 +190,43 @@ export default function GuardianPortal() {
         <p><strong>Family card:</strong> {readsIdentity.family_card_number}</p>
         <p className="meta">Your family card is linked to children authorised at each participating school. Set or change your PIN and view the digital QR card from My READS ID in SAGE.</p>
       </article>}
+      <h2>School report cards</h2>
+      {!loading && reportCards.length === 0 && <p>No published school report cards are available for your linked children yet.</p>}
+      {reportCards.length > 0 && <button className="ghost" onClick={() => window.print()}>Print / Save report cards as PDF</button>}
+      {reportCards.map((report) => {
+        const card = report.snapshot || {}
+        const colour = card.primary_colour || '#4b267d'
+        return (
+          <article className="q" key={report.id} style={{ borderTop: '4px solid ' + colour }}>
+            <p className="meta">{card.school_name || 'School report'} · {card.class_name || ''}</p>
+            <h2>{card.learner_name || 'Student'} · {card.term || 'Term'} · {card.academic_session || ''}</h2>
+            {card.school_address && <p className="meta">{card.school_address}</p>}
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <thead><tr>{['Subject', 'Average', 'Grade', 'Remark'].map(label => <th key={label} style={{ padding: 8, borderBottom: '1px solid #e8e1ef' }}>{label}</th>)}</tr></thead>
+                <tbody>{(card.subjects || []).map(item => (
+                  <tr key={item.subject}>
+                    <td style={{ padding: 8, borderBottom: '1px solid #f0edf3' }}>{item.subject}</td>
+                    <td style={{ padding: 8, borderBottom: '1px solid #f0edf3' }}>{Number(item.average_score).toFixed(1)}%</td>
+                    <td style={{ padding: 8, borderBottom: '1px solid #f0edf3', color: colour, fontWeight: 700 }}>{item.grade}</td>
+                    <td style={{ padding: 8, borderBottom: '1px solid #f0edf3' }}>{item.remark}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <p><strong>Overall average:</strong> {card.overall_average == null ? '—' : Number(card.overall_average).toFixed(1) + '%'}{card.overall_grade?.grade ? ' · ' + card.overall_grade.grade : ''}</p>
+            {card.display?.show_attendance && card.attendance && <p><strong>Attendance:</strong> {card.attendance}</p>}
+            {card.display?.show_class_position && card.class_position && <p><strong>Class position:</strong> {card.class_position}</p>}
+            {card.display?.show_teacher_comment && card.teacher_comment && <p><strong>Teacher's comment:</strong> {card.teacher_comment}</p>}
+            {card.display?.show_principal_comment && card.principal_comment && <p><strong>Principal's comment:</strong> {card.principal_comment}</p>}
+            {card.display?.show_behaviour && card.behaviour && Object.entries(card.behaviour).map(([key, value]) => <p key={key}><strong>{key}:</strong> {value}</p>)}
+            {card.display?.show_skills && card.skills && Object.entries(card.skills).map(([key, value]) => <p key={key}><strong>{key}:</strong> {value}</p>)}
+            {card.custom_fields && Object.entries(card.custom_fields).filter(([, value]) => value).map(([key, value]) => <p key={key}><strong>{key}:</strong> {value}</p>)}
+            {card.display?.show_next_term_begins && card.next_term_begins && <p><strong>Next term begins:</strong> {card.next_term_begins}</p>}
+            <p className="meta">Published {date(report.published_at)}. Only school-published results for actively linked children are shown.</p>
+          </article>
+        )
+      })}
       <h2>My children</h2>
       {!loading && children.length === 0 && <p>Approved children will appear here.</p>}
       {children.map((child) => (
